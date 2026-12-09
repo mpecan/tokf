@@ -45,7 +45,7 @@ mod tests {
     #[test]
     fn dedup_empty_input() {
         let result = apply_dedup(&[], None);
-        assert!(result.is_empty());
+        assert!(result.is_empty(), "expected empty, got {result:?}");
     }
 
     #[test]

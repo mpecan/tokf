@@ -89,7 +89,11 @@ async fn write_catalog_to_r2_stores_valid_json() {
     let bytes = storage.get("catalog/index.json").await.unwrap().unwrap();
     let deserialized: CatalogIndex = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(deserialized.version, 1);
-    assert!(deserialized.filters.is_empty());
+    assert!(
+        deserialized.filters.is_empty(),
+        "expected empty, got {:?}",
+        deserialized.filters
+    );
 }
 
 #[tokio::test]

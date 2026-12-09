@@ -118,7 +118,11 @@ fn body_extract() {
 fn empty_input() {
     let config = basic_config();
     let result = process_chunks(&[config], &[]);
-    assert!(flat_items(&result["suites"]).is_empty());
+    assert!(
+        flat_items(&result["suites"]).is_empty(),
+        "expected empty, got {:?}",
+        flat_items(&result["suites"])
+    );
 }
 
 #[test]
@@ -126,7 +130,11 @@ fn no_matches() {
     let lines = vec!["no matching lines here", "just noise"];
     let config = basic_config();
     let result = process_chunks(&[config], &lines);
-    assert!(flat_items(&result["suites"]).is_empty());
+    assert!(
+        flat_items(&result["suites"]).is_empty(),
+        "expected empty, got {:?}",
+        flat_items(&result["suites"])
+    );
 }
 
 #[test]
@@ -222,7 +230,7 @@ fn normalize_keys_fills_missing_fields() {
 fn normalize_keys_no_items() {
     let mut items: Vec<ChunkItem> = vec![];
     normalize_keys(&basic_config(), &mut items); // should not panic
-    assert!(items.is_empty());
+    assert!(items.is_empty(), "expected empty, got {items:?}");
 }
 
 #[test]

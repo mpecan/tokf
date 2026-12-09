@@ -203,7 +203,11 @@ mod tests {
     fn output_pair_clean() {
         let report = check_output_pair("hello world", "hello");
         assert!(report.passed);
-        assert!(report.warnings.is_empty());
+        assert!(
+            report.warnings.is_empty(),
+            "expected empty, got {:?}",
+            report.warnings
+        );
     }
 
     #[test]
@@ -508,7 +512,11 @@ mod tests {
     fn merge_empty_reports() {
         let merged = merge_reports(vec![SafetyReport::pass(), SafetyReport::pass()]);
         assert!(merged.passed);
-        assert!(merged.warnings.is_empty());
+        assert!(
+            merged.warnings.is_empty(),
+            "expected empty, got {:?}",
+            merged.warnings
+        );
     }
 
     #[test]

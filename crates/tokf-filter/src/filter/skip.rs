@@ -119,7 +119,7 @@ mod tests {
         let patterns = vec!["^zzz".to_string()];
         let lines = vec!["a", "b"];
         let result = apply_keep(&patterns, &lines);
-        assert!(result.is_empty());
+        assert!(result.is_empty(), "expected empty, got {result:?}");
     }
 
     #[test]

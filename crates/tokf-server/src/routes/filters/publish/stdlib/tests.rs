@@ -61,7 +61,11 @@ async fn publish_stdlib_creates_filter_with_is_stdlib(pool: PgPool) {
     let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(json["published"], 1);
     assert_eq!(json["skipped"], 0);
-    assert!(json["failed"].as_array().unwrap().is_empty());
+    assert!(
+        json["failed"].as_array().unwrap().is_empty(),
+        "expected empty, got {:?}",
+        json["failed"].as_array().unwrap()
+    );
 
     // Verify is_stdlib = true in DB
     let is_stdlib: bool = sqlx::query_scalar("SELECT is_stdlib FROM filters LIMIT 1")

@@ -167,7 +167,7 @@ empty = "nothing to show"
         let cfg = load_filter("cargo/test.toml");
 
         assert_eq!(cfg.command.first(), "cargo test");
-        assert!(!cfg.skip.is_empty());
+        assert!(!cfg.skip.is_empty(), "expected `cfg.skip` to be non-empty");
         assert!(cfg.skip.iter().any(|s| s.contains("Compiling")));
 
         assert_eq!(cfg.section.len(), 3);
@@ -349,18 +349,30 @@ empty = "nothing to show"
 
         assert_eq!(cfg.command.first(), "echo");
         assert_eq!(cfg.run, None);
-        assert!(cfg.skip.is_empty());
-        assert!(cfg.keep.is_empty());
-        assert!(cfg.step.is_empty());
+        assert!(cfg.skip.is_empty(), "expected empty, got {:?}", cfg.skip);
+        assert!(cfg.keep.is_empty(), "expected empty, got {:?}", cfg.keep);
+        assert!(cfg.step.is_empty(), "expected empty, got {:?}", cfg.step);
         assert_eq!(cfg.extract, None);
-        assert!(cfg.match_output.is_empty());
-        assert!(cfg.section.is_empty());
+        assert!(
+            cfg.match_output.is_empty(),
+            "expected empty, got {:?}",
+            cfg.match_output
+        );
+        assert!(
+            cfg.section.is_empty(),
+            "expected empty, got {:?}",
+            cfg.section
+        );
         assert_eq!(cfg.on_success, None);
         assert_eq!(cfg.on_failure, None);
         assert_eq!(cfg.parse, None);
         assert_eq!(cfg.output, None);
         assert_eq!(cfg.fallback, None);
-        assert!(cfg.replace.is_empty());
+        assert!(
+            cfg.replace.is_empty(),
+            "expected empty, got {:?}",
+            cfg.replace
+        );
         assert!(!cfg.dedup);
         assert_eq!(cfg.dedup_window, None);
         assert!(!cfg.strip_ansi);
@@ -368,7 +380,11 @@ empty = "nothing to show"
         assert!(!cfg.strip_empty_lines);
         assert!(!cfg.collapse_empty_lines);
         assert_eq!(cfg.lua_script, None);
-        assert!(cfg.variant.is_empty());
+        assert!(
+            cfg.variant.is_empty(),
+            "expected empty, got {:?}",
+            cfg.variant
+        );
     }
 
     // --- Variant deserialization ---
@@ -413,7 +429,11 @@ filter = "npm/test-mocha"
 
         assert_eq!(cfg.variant.len(), 1);
         assert_eq!(cfg.variant[0].name, "mocha");
-        assert!(cfg.variant[0].detect.files.is_empty());
+        assert!(
+            cfg.variant[0].detect.files.is_empty(),
+            "expected empty, got {:?}",
+            cfg.variant[0].detect.files
+        );
         assert_eq!(
             cfg.variant[0].detect.output_pattern.as_deref(),
             Some("passing|failing|pending")

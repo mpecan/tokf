@@ -225,14 +225,12 @@ impl Config {
             public_url: public_url.clone(),
             terms_url: Self::env_non_empty("TERMS_URL")
                 .unwrap_or_else(|| format!("{public_url}/terms")),
-            rate_limits: Self::env_non_empty("RATE_LIMITS")
-                .map(|s| {
-                    serde_json::from_str(&s).unwrap_or_else(|e| {
-                        tracing::warn!("invalid RATE_LIMITS JSON ({e}), using defaults");
-                        RateLimitConfig::default()
-                    })
+            rate_limits: Self::env_non_empty("RATE_LIMITS").map_or_default(|s| {
+                serde_json::from_str(&s).unwrap_or_else(|e| {
+                    tracing::warn!("invalid RATE_LIMITS JSON ({e}), using defaults");
+                    RateLimitConfig::default()
                 })
-                .unwrap_or_default(),
+            }),
         }
     }
 }
