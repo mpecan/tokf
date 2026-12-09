@@ -281,7 +281,6 @@ impl ParsedCommand {
     }
 
     /// Extract command words (command name + arguments) from a simple command.
-    #[cfg(test)]
     pub fn command_words(&self) -> Option<Vec<String>> {
         let cmd = find_first_command(&self.nodes)?;
         let NodeKind::Command { words, .. } = &cmd.kind else {

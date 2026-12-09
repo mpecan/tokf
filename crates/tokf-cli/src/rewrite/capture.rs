@@ -15,7 +15,6 @@
 use tokf_hook_types::{CaptureExit, PipeConfig};
 
 use super::bash_ast::{ParsedCommand, StrippedPipe};
-use super::rules::apply_rules;
 use super::types::RewriteOptions;
 use super::{SegmentRules, inject_pipe_flags_with_options, segment_filter_match};
 
@@ -288,7 +287,7 @@ pub(super) fn rewrite_piped_segment(
         }
         // Wrapper rules still apply — to the captured head — so `just`'s
         // recipe-line filtering is kept, nested inside the capture.
-        let head = apply_rules(rules.wrapper, &cap.head).unwrap_or_else(|| cap.head.clone());
+        let head = super::apply_wrapper(rules, &cap.head).unwrap_or_else(|| cap.head.clone());
         let injected = build_capture_command(&head, &cap, rules.pipe, rules.options);
         return format!("{env_prefix}{injected}");
     }
@@ -296,7 +295,7 @@ pub(super) fn rewrite_piped_segment(
     // Capture declined — fall back to today's behaviour, where a wrapper rule
     // may still claim the whole segment (`make check | tee log.txt` becomes
     // `make SHELL=tokf check | tee log.txt`).
-    if let Some(wrapped) = apply_rules(rules.wrapper, seg.cmd) {
+    if let Some(wrapped) = super::apply_wrapper(rules, seg.cmd) {
         return super::wrapper_rewrite(env_prefix, &wrapped, verbose);
     }
     if verbose {
