@@ -140,7 +140,7 @@ mod tests {
 
         // All files still exist and are not corrupted
         let content = std::fs::read_to_string(base.join("SKILL.md")).unwrap();
-        assert!(!content.is_empty());
+        assert!(!content.is_empty(), "expected `content` to be non-empty");
     }
 
     #[test]

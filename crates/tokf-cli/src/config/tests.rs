@@ -54,7 +54,7 @@ fn test_load_real_stdlib_filter() {
 fn test_default_search_dirs_non_empty_and_starts_with_local() {
     let rt = Runtime::isolated();
     let dirs = default_search_dirs(&rt);
-    assert!(!dirs.is_empty());
+    assert!(!dirs.is_empty(), "expected `dirs` to be non-empty");
     assert!(
         dirs[0].is_absolute(),
         "first dir should be absolute, got: {:?}",

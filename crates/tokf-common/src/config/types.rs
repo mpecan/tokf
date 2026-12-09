@@ -679,7 +679,11 @@ passthrough_args = ["--watch", "--web", "-w"]
     #[test]
     fn passthrough_args_defaults_to_empty() {
         let cfg = parse(r#"command = "git push""#);
-        assert!(cfg.passthrough_args.is_empty());
+        assert!(
+            cfg.passthrough_args.is_empty(),
+            "expected empty, got {:?}",
+            cfg.passthrough_args
+        );
     }
 
     #[test]

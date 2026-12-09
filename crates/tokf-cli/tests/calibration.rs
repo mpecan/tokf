@@ -151,7 +151,7 @@ fn collect_pairs() -> Vec<Pair> {
                 stdout: String::new(),
                 stderr: String::new(),
                 exit_code: case.exit_code,
-                combined: raw_text.clone(),
+                combined: raw_text,
             };
             let filtered = tokf::filter::apply(
                 &cfg,
@@ -162,7 +162,7 @@ fn collect_pairs() -> Vec<Pair> {
 
             pairs.push(Pair {
                 filter: suite.filter_name.clone(),
-                case: case.name.clone(),
+                case: case.name,
                 raw,
                 filtered: Sample::new(format!("{label} (filtered)"), &filtered.output),
             });

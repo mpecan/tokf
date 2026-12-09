@@ -545,14 +545,22 @@ run = "pnpm test --reporter=dot {args}"
     #[test]
     fn build_inject_env_empty_when_no_config() {
         let rt = Runtime::isolated();
-        assert!(build_inject_env(&rt, None).is_empty());
+        assert!(
+            build_inject_env(&rt, None).is_empty(),
+            "expected empty, got {:?}",
+            build_inject_env(&rt, None)
+        );
     }
 
     #[test]
     fn build_inject_env_empty_when_disabled() {
         let rt = Runtime::isolated();
         let cfg = config_with_inject(false);
-        assert!(build_inject_env(&rt, Some(&cfg)).is_empty());
+        assert!(
+            build_inject_env(&rt, Some(&cfg)).is_empty(),
+            "expected empty, got {:?}",
+            build_inject_env(&rt, Some(&cfg))
+        );
     }
 
     #[test]
@@ -562,7 +570,11 @@ run = "pnpm test --reporter=dot {args}"
             .build();
         let cfg = config_with_inject(true);
         // shims_dir exists in theory but the directory doesn't exist on disk
-        assert!(build_inject_env(&rt, Some(&cfg)).is_empty());
+        assert!(
+            build_inject_env(&rt, Some(&cfg)).is_empty(),
+            "expected empty, got {:?}",
+            build_inject_env(&rt, Some(&cfg))
+        );
     }
 
     #[test]

@@ -218,7 +218,7 @@ mod tests {
         cfg.strip_ansi = true;
         cfg.trim_lines = true;
         let result = apply_line_cleanup(&cfg, &[]);
-        assert!(result.is_empty());
+        assert!(result.is_empty(), "expected empty, got {result:?}");
     }
 
     #[test]

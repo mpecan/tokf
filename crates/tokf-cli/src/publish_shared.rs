@@ -184,7 +184,7 @@ mod tests {
     fn hash_filter_returns_command_pattern() {
         let bytes = b"command = \"git push\"\n";
         let (hash, cmd) = hash_filter(bytes).unwrap();
-        assert!(!hash.is_empty());
+        assert!(!hash.is_empty(), "expected `hash` to be non-empty");
         assert_eq!(cmd, "git push");
     }
 
@@ -421,7 +421,7 @@ contains = "x"
         std::fs::write(&filter_path, r#"command = "my-cmd""#).unwrap();
 
         let files = collect_test_files_resolved(&filter_path).unwrap();
-        assert!(files.is_empty());
+        assert!(files.is_empty(), "expected empty, got {files:?}");
     }
 
     #[test]

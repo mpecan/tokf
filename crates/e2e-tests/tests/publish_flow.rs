@@ -33,7 +33,7 @@ async fn publish_filter_returns_hash(pool: PgPool) {
         .await;
 
     assert!(is_new, "expected is_new=true for first publish");
-    assert!(!resp.content_hash.is_empty());
+    assert_ne!(resp.content_hash, "");
     assert_eq!(resp.command_pattern, "git push");
     assert_eq!(resp.author, "testuser");
 }

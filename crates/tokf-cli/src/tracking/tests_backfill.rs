@@ -150,7 +150,7 @@ fn backfill_skips_already_hashed_events() {
     )];
     let (updated, not_found) = backfill_filter_hashes(&conn, &filters).expect("backfill");
     assert_eq!(updated, 0, "already-hashed event must not be updated");
-    assert!(not_found.is_empty());
+    assert!(not_found.is_empty(), "expected empty, got {not_found:?}");
 
     let events = get_events_since(&conn, 0).unwrap();
     assert_eq!(

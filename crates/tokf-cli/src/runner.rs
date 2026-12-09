@@ -354,7 +354,7 @@ mod tests {
         let result = execute(program, &args).unwrap();
         assert_eq!(result.stdout.trim(), "hello");
         assert_eq!(result.exit_code, 0);
-        assert!(result.stderr.is_empty());
+        assert_eq!(result.stderr, "");
     }
 
     #[test]
@@ -528,15 +528,15 @@ mod tests {
     fn test_execute_stderr() {
         let result = execute_shell(&write_stderr("err"), &[]).unwrap();
         assert!(result.stderr.contains("err"));
-        assert!(result.stdout.is_empty());
+        assert_eq!(result.stdout, "");
         assert_eq!(result.combined, "err");
     }
 
     #[test]
     fn test_combined_both_empty() {
         let result = execute("true", &[]).unwrap();
-        assert!(result.stdout.is_empty());
-        assert!(result.stderr.is_empty());
+        assert_eq!(result.stdout, "");
+        assert_eq!(result.stderr, "");
         assert_eq!(result.combined, "");
     }
 
