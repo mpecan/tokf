@@ -119,14 +119,14 @@ fn locate(cwd: &Path, args: &[String]) -> Result<Option<PathBuf>, String> {
             Arg::Flag => {}
             Arg::Valued(n) => i += n,
             Arg::End => break,
-            Arg::Recipe => {
-                // `sub/recipe` makes just search from `sub/`.
-                if let Some((dir, _)) = arg.rsplit_once('/') {
-                    if let Some(reason) = unresolved(dir) {
-                        return Err(reason);
-                    }
-                    search = cwd.join(dir);
+            Arg::Terminator => {
+                if let Some(recipe) = args.get(i + 1) {
+                    search = recipe_search_dir(cwd, recipe)?;
                 }
+                break;
+            }
+            Arg::Recipe => {
+                search = recipe_search_dir(cwd, arg)?;
                 break;
             }
         }
@@ -135,14 +135,25 @@ fn locate(cwd: &Path, args: &[String]) -> Result<Option<PathBuf>, String> {
     Ok(search.ancestors().find_map(justfile_in))
 }
 
+/// Where just searches for the justfile of `recipe`: `sub/` for a
+/// `sub/recipe` path, else `cwd`.
+fn recipe_search_dir(cwd: &Path, recipe: &str) -> Result<PathBuf, String> {
+    let Some((dir, _)) = recipe.rsplit_once('/') else {
+        return Ok(cwd.to_path_buf());
+    };
+    unresolved(dir).map_or_else(|| Ok(cwd.join(dir)), Err)
+}
+
 /// What an argument before the recipe is, for [`locate`].
 enum Arg {
     /// An option without a separate value, or a `NAME=value` override.
     Flag,
     /// An option followed by this many value arguments.
     Valued(usize),
-    /// The end of options with no recipe after it (`--`, `--command`).
+    /// The end of options with no recipe after it (`--command`).
     End,
+    /// `--`: options end, and the next argument is the recipe.
+    Terminator,
     /// The first positional argument: the recipe.
     Recipe,
 }
@@ -154,7 +165,8 @@ fn classify(arg: &str) -> Result<Arg, String> {
         return Err(format!("`{name}` selects a justfile tokf does not follow"));
     }
     Ok(match arg {
-        "--" | "-c" | "--command" => Arg::End,
+        "--" => Arg::Terminator,
+        "-c" | "--command" => Arg::End,
         "--set" => Arg::Valued(2),
         _ if VALUE_OPTIONS.contains(&arg) => Arg::Valued(1),
         _ if arg.starts_with("--") => Arg::Flag,

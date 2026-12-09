@@ -1859,8 +1859,8 @@ tokf only **reads** these files; it never runs `make`, `just` or anything else t
 
 - the command changes directory first (`cd sub && make check`), since tokf can't know where `make` will run;
 - a path comes from the shell (`make -C "$DIR"`, `just -f ~/x.just`);
-- an include is built from variables or a glob (`include $(ROOT)/mk/*.mk`);
-- an option spelling tokf doesn't parse could pick another directory or file (`make -sC sub`, `make --dir=sub`, `just -qf other.just`), or an option is missing its value;
+- an include is built from variables, a glob or `~` (`include $(ROOT)/mk/*.mk`, `include ~/shell.mk`);
+- an option spelling tokf doesn't parse could pick another directory or file (`make -sC sub`, `make --dir=sub`, `just -qf other.just`), just is told to use the global justfile or another justfile name (`-g`, `--justfile-name`), or an option is missing its value;
 - a justfile uses `set fallback`, or an `import`/`mod` that tokf can't follow (a `~` path, a multi-line string);
 - a project file can't be read in full (not a regular file, over 4 MiB, unreadable), or the command can't be parsed.
 

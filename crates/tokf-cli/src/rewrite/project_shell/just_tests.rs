@@ -99,7 +99,11 @@ fn recipe_path_searches_from_its_directory() {
     fs::create_dir_all(d.path().join("sub")).unwrap();
     fs::write(d.path().join("sub/justfile"), BASH).unwrap();
     assert!(withheld(d.path(), "sub/test"));
+    // After `--` the next argument is still the recipe.
+    assert!(withheld(d.path(), "-- sub/test"));
+    assert!(withheld(d.path(), "--quiet -- sub/test"));
     assert!(!withheld(d.path(), "x"));
+    assert!(!withheld(d.path(), "-- x"));
 }
 
 #[test]

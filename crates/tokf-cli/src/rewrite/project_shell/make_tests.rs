@@ -194,7 +194,12 @@ fn missing_literal_include_is_skipped() {
 
 #[test]
 fn variable_and_glob_includes_withhold() {
-    for inc in ["include $(ROOT)/mk/x.mk", "-include *.mk", "include c?.mk"] {
+    for inc in [
+        "include $(ROOT)/mk/x.mk",
+        "-include *.mk",
+        "include c?.mk",
+        "include ~/shell.mk",
+    ] {
         let d = project(&format!("{inc}\nall:\n"));
         assert!(withheld(d.path(), ""), "{inc}");
     }

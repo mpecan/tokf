@@ -198,7 +198,8 @@ fn scan(inv: &Invocation, file: &Path, depth: usize, seen: &mut HashSet<PathBuf>
             continue;
         };
         for target in caps[1].split_whitespace() {
-            if target.contains(['$', '*', '?', '[']) {
+            // `~` is expanded by make itself, like a variable or a glob.
+            if target.contains(['$', '*', '?', '[']) || target.starts_with('~') {
                 return Some(format!(
                     "{} includes `{target}`, which only make can resolve",
                     file.display()
