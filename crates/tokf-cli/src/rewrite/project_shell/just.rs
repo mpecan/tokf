@@ -145,7 +145,14 @@ fn recipe_search_dir(cwd: &Path, recipe: &str) -> Result<PathBuf, String> {
     let Some((dir, _)) = recipe.rsplit_once('/') else {
         return Ok(cwd.to_path_buf());
     };
-    unresolved(dir).map_or_else(|| Ok(cwd.join(dir)), Err)
+    if let Some(reason) = unresolved(dir) {
+        return Err(reason);
+    }
+    // Resolve before walking ancestors: `Path::ancestors` is lexical, so
+    // `a/b/..` would be followed by `a/b` rather than by `a`'s parent.
+    cwd.join(dir)
+        .canonicalize()
+        .map_err(|_| format!("the recipe's directory `{dir}` cannot be resolved"))
 }
 
 /// What an argument before the recipe is, for [`locate`].

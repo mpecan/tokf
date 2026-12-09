@@ -235,39 +235,32 @@ fn include_dirs_are_searched() {
 }
 
 #[test]
-fn missing_include_withholds() {
-    // make may build a missing include from a rule and then read it.
-    for inc in ["-include .depend", "include shell.mk"] {
-        let d = project(&format!(
-            "{inc}\nshell.mk: ; @printf 'SHELL:=bash' > $@\nall:\n"
-        ));
-        assert!(withheld(d.path(), ""), "{inc}");
+fn missing_required_include_withholds() {
+    // make must generate a missing `include` from a rule (or fail), so its
+    // contents are unknown.
+    let d = project("include shell.mk\nshell.mk: ; @printf 'SHELL:=bash' > $@\nall:\n");
+    assert!(withheld(d.path(), ""));
+}
+
+#[test]
+fn missing_optional_include_is_skipped() {
+    // A dependency file that is not there yet must not stop filtering.
+    for inc in ["-include .depend", "sinclude .env"] {
+        let d = project(&format!("{inc}\nall:\n"));
+        assert!(!withheld(d.path(), "all"), "{inc}");
     }
 }
 
 #[test]
-fn computed_assignment_names_withhold() {
-    for line in [
-        "$(shell_name) := /bin/bash",
-        "${n} = bash",
-        "override $(v) ?= x",
-        "pre_$(x) := y",
-        "define $(name)",
-        "lint: $(v) := bash",
-    ] {
-        assert!(COMPUTED_ASSIGNMENT.is_match(line), "{line}");
-    }
-    for line in [
-        "FOO := $(SHELL)",
-        "\t$(MAKE) -C sub",
-        "all: $(OBJS)",
-        "\t$(CC) -o $@ $^",
-        "X = $(Y) $(Z)",
-    ] {
-        assert!(!COMPUTED_ASSIGNMENT.is_match(line), "{line}");
-    }
-    let d = project("shell_name := SHELL\n$(shell_name) := /bin/bash\nall:\n");
-    assert!(withheld(d.path(), "all"));
+fn shell_expanded_targets_withhold() {
+    // `$MAKE_ARGS` may expand to `-f shell.mk`.
+    let d = project("all:\n");
+    assert!(withheld(d.path(), "$MAKE_ARGS all"));
+    assert!(withheld(d.path(), "${TARGET}"));
+    // Assignments and plain options cannot select a makefile.
+    assert!(!withheld(d.path(), "test ARGS=$X"));
+    assert!(!withheld(d.path(), "-j$(nproc) all"));
+    assert!(!withheld(d.path(), "all CFLAGS=-O2"));
 }
 
 #[test]

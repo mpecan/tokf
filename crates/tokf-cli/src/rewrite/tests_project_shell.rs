@@ -188,6 +188,8 @@ fn a_cd_earlier_in_the_command_withholds() {
         "pushd sub; make pipe",
         "command cd sub && make pipe",
         "builtin cd sub && make pipe",
+        "{ cd sub; } && make pipe",
+        "if [ -d sub ]; then cd sub; fi && make pipe",
     ] {
         assert_eq!(rewrite_at(cmd, p.path()), cmd, "{cmd}");
     }

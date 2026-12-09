@@ -107,6 +107,20 @@ fn recipe_path_searches_from_its_directory() {
 }
 
 #[test]
+fn parent_recipe_path_searches_above_the_parent() {
+    // From `a/b`, `just ../pipe` searches `a` and then the root, never
+    // `a/b` again: a lexical walk of `a/b/..` would revisit `a/b`.
+    let d = project(&format!("{BASH}\npipe:\n    true\n"));
+    fs::create_dir_all(d.path().join("a/b")).unwrap();
+    fs::write(d.path().join("a/b/justfile"), "pipe:\n    true\n").unwrap();
+    let b = d.path().join("a/b");
+    assert!(withheld(&b, "../pipe"));
+    assert!(!withheld(&b, "pipe"));
+    // A directory that does not exist cannot be resolved: withhold.
+    assert!(withheld(&b, "nope/pipe"));
+}
+
+#[test]
 fn unresolvable_selections_withhold() {
     let d = project("test:\n    true\n");
     for cmd in [

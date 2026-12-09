@@ -30,7 +30,7 @@ mod make;
 use std::path::Path;
 
 use super::SegmentRules;
-use super::bash_ast::{ParsedCommand, first_command_basename};
+use super::bash_ast::ParsedCommand;
 use super::rules::apply_rules;
 use crate::runtime::Runtime;
 
@@ -128,17 +128,24 @@ impl<'a> ShellGuard<'a> {
 
 /// True when a segment runs a builtin that changes the working directory,
 /// directly or behind `command`/`builtin` (`command cd sub`).
+///
+/// A segment that is not a simple command (`{ cd sub; }`, `if …; then cd
+/// sub; fi`) or cannot be parsed counts when `cd`, `pushd` or `popd`
+/// appears anywhere in it: modelling compound commands is not worth it.
 fn changes_directory(segment: &str) -> bool {
+    let is_cd = |name: &str| matches!(name, "cd" | "pushd" | "popd");
     let Some(words) = ParsedCommand::parse(segment.trim()).and_then(|p| p.command_words()) else {
-        // Unparseable: fall back to the first word alone.
-        return first_command_basename(segment.trim())
-            .is_some_and(|name| matches!(name.as_str(), "cd" | "pushd" | "popd"));
+        return segment
+            .split(|c: char| {
+                c.is_whitespace() || matches!(c, ';' | '&' | '|' | '(' | ')' | '{' | '}')
+            })
+            .any(is_cd);
     };
     words
         .iter()
         .map(|w| crate::config::extract_basename(w))
         .find(|w| !matches!(*w, "command" | "builtin") && !w.starts_with('-'))
-        .is_some_and(|name| matches!(name, "cd" | "pushd" | "popd"))
+        .is_some_and(is_cd)
 }
 
 /// The outcome of looking for an option's value at `args[*i]`.
@@ -288,6 +295,9 @@ mod tests {
         assert!(!changes_directory("command make check"));
         assert!(!changes_directory("make check"));
         assert!(!changes_directory("cdk deploy"));
+        assert!(changes_directory("{ cd sub; }"));
+        assert!(changes_directory("if [ -d sub ]; then cd sub; fi"));
+        assert!(!changes_directory("{ make a; make b; }"));
     }
 
     #[test]
