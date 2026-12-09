@@ -321,7 +321,10 @@ skip = ["^noise"]
         let result = verify_filter(&config, &[case]);
         assert!(!result.all_passed());
         assert!(!result.cases[0].passed);
-        assert!(!result.cases[0].failures.is_empty());
+        assert!(
+            !result.cases[0].failures.is_empty(),
+            "expected `result.cases[0].failures` to be non-empty"
+        );
     }
 
     #[test]

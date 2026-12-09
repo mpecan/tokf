@@ -134,7 +134,11 @@ async fn refresh_empty_catalog(pool: PgPool) {
     let r2_bytes = storage.get("catalog/index.json").await.unwrap().unwrap();
     let index: CatalogIndex = serde_json::from_slice(&r2_bytes).unwrap();
     assert_eq!(index.version, 1);
-    assert!(index.filters.is_empty());
+    assert!(
+        index.filters.is_empty(),
+        "expected empty, got {:?}",
+        index.filters
+    );
     assert_eq!(index.global_stats.total_filters, 0);
 }
 

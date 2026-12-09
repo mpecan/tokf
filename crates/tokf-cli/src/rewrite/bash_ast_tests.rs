@@ -17,7 +17,7 @@ fn and_then_chain() {
     assert_eq!(segs[0].0, "git add .");
     assert!(segs[0].1.contains("&&"));
     assert_eq!(segs[1].0, "git status");
-    assert!(segs[1].1.is_empty());
+    assert!(segs[1].1.is_empty(), "expected empty, got {:?}", segs[1].1);
 }
 
 #[test]
@@ -61,7 +61,7 @@ fn three_segment_and_chain() {
     assert_eq!(segs[1].0, "git commit -m x");
     assert!(segs[1].1.contains("&&"));
     assert_eq!(segs[2].0, "git push");
-    assert!(segs[2].1.is_empty());
+    assert!(segs[2].1.is_empty(), "expected empty, got {:?}", segs[2].1);
 }
 
 #[test]
@@ -77,7 +77,7 @@ fn mixed_and_or_chain() {
     assert_eq!(segs[1].0, "b");
     assert!(segs[1].1.contains("||"));
     assert_eq!(segs[2].0, "c");
-    assert!(segs[2].1.is_empty());
+    assert!(segs[2].1.is_empty(), "expected empty, got {:?}", segs[2].1);
 }
 
 // --- Regression tests for #355: top-level newline-separated commands ---
@@ -101,7 +101,7 @@ fn compound_segments_preserves_newline_separator() {
         segs[0].1
     );
     assert_eq!(segs[1].0, "cmd2");
-    assert!(segs[1].1.is_empty());
+    assert!(segs[1].1.is_empty(), "expected empty, got {:?}", segs[1].1);
 }
 
 #[test]
@@ -163,7 +163,7 @@ fn compound_segments_mixed_newline_and_and() {
         segs[1].1
     );
     assert_eq!(segs[2].0, "cmd3");
-    assert!(segs[2].1.is_empty());
+    assert!(segs[2].1.is_empty(), "expected empty, got {:?}", segs[2].1);
 }
 
 #[test]
@@ -182,7 +182,7 @@ fn compound_segments_operator_then_newline_keeps_newline() {
         "operator separator must keep the newline"
     );
     assert_eq!(segs[1].0, "cmd2");
-    assert!(segs[1].1.is_empty());
+    assert!(segs[1].1.is_empty(), "expected empty, got {:?}", segs[1].1);
 }
 
 // --- pipe detection ---
@@ -549,17 +549,20 @@ fn command_words_with_env() {
 }
 
 #[test]
-fn parse_unmatched_double_quote_succeeds() {
-    // rable treats unmatched quotes as implicit close-at-end, so parse succeeds.
+fn parse_unmatched_double_quote_is_rejected() {
+    // An unterminated quote is a syntax error in bash ("unexpected EOF while
+    // looking for matching `\"'"). rable matches that since 0.2.2 — before,
+    // it closed the quote implicitly at end of input. Callers fall back to
+    // string matching when parsing fails.
     let result = ParsedCommand::parse(r#"git commit -m "unfinished"#);
-    assert!(result.is_some());
+    assert!(result.is_none());
 }
 
 #[test]
-fn parse_unmatched_single_quote_succeeds() {
-    // Same as double quote — rable is lenient.
+fn parse_unmatched_single_quote_is_rejected() {
+    // Same as double quote.
     let result = ParsedCommand::parse("git commit -m 'unfinished");
-    assert!(result.is_some());
+    assert!(result.is_none());
 }
 
 // Regression tests for rable#26: unmatched parens in heredoc body inside $(...)

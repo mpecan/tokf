@@ -67,7 +67,11 @@ async fn backfill_v1_populates_null_rows(pool: PgPool) {
     let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(json["processed"], 2);
     assert_eq!(json["updated"], 2);
-    assert!(json["failed"].as_array().unwrap().is_empty());
+    assert!(
+        json["failed"].as_array().unwrap().is_empty(),
+        "expected empty, got {:?}",
+        json["failed"].as_array().unwrap()
+    );
 
     let alice_v1: Option<String> =
         sqlx::query_scalar("SELECT v1_hash FROM filters WHERE content_hash = $1")

@@ -39,7 +39,7 @@ async fn device_flow_creates_token(pool: PgPool) {
     .unwrap()
     .unwrap();
 
-    assert!(!device.device_code.is_empty());
+    assert_ne!(device.device_code, "");
     assert_eq!(device.user_code, "TEST-1234");
 
     // Step 2: Poll for token (mock returns success immediately)
@@ -58,7 +58,7 @@ async fn device_flow_creates_token(pool: PgPool) {
         other => panic!("expected PollResult::Success, got {other:?}"),
     };
 
-    assert!(!token_resp.access_token.is_empty());
+    assert_ne!(token_resp.access_token, "");
     assert_eq!(token_resp.token_type, "bearer");
     assert_eq!(token_resp.user.username, "testuser");
 

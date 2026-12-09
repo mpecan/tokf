@@ -61,7 +61,7 @@ fn discover_skips_hidden_entries() {
 #[test]
 fn discover_nonexistent_dir_returns_empty() {
     let files = discover_filter_files(Path::new("/no/such/directory/ever"));
-    assert!(files.is_empty());
+    assert!(files.is_empty(), "expected empty, got {files:?}");
 }
 
 // --- discover_all_filters ---

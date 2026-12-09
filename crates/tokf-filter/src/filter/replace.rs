@@ -124,7 +124,7 @@ mod tests {
     fn replace_empty_input_returns_empty() {
         let rules = vec![rule(r"x", "y")];
         let result = apply_replace(&rules, &[]);
-        assert!(result.is_empty());
+        assert!(result.is_empty(), "expected empty, got {result:?}");
     }
 
     // --- replace_all tests ---

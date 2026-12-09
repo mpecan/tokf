@@ -113,7 +113,11 @@ patterns = []
 ";
         let config: RewriteConfig = toml::from_str(toml_str).unwrap();
         let skip = config.skip.unwrap();
-        assert!(skip.patterns.is_empty());
+        assert!(
+            skip.patterns.is_empty(),
+            "expected empty, got {:?}",
+            skip.patterns
+        );
     }
 
     #[test]
@@ -208,7 +212,11 @@ replace = "tokf run {0}"
         let config: RewriteConfig = toml::from_str(toml_str).unwrap();
         let lw = config.local_wrapper.unwrap();
         assert!(lw.builtins, "builtins should default to true");
-        assert!(lw.disabled.is_empty());
+        assert!(
+            lw.disabled.is_empty(),
+            "expected empty, got {:?}",
+            lw.disabled
+        );
         assert!(lw.rules.is_empty());
     }
 
@@ -254,7 +262,11 @@ markers = ["run"]
         let config: RewriteConfig = toml::from_str(toml_str).unwrap();
         let lw = config.local_wrapper.unwrap();
         assert_eq!(lw.rules.len(), 1);
-        assert!(lw.rules[0].subcommands.is_empty());
+        assert!(
+            lw.rules[0].subcommands.is_empty(),
+            "expected empty, got {:?}",
+            lw.rules[0].subcommands
+        );
         assert_eq!(lw.rules[0].markers, vec!["run".to_string()]);
     }
 
@@ -262,7 +274,11 @@ markers = ["run"]
     fn local_wrapper_config_default_enables_builtins() {
         let lw = LocalWrapperConfig::default();
         assert!(lw.builtins, "Default impl must enable builtins");
-        assert!(lw.disabled.is_empty());
+        assert!(
+            lw.disabled.is_empty(),
+            "expected empty, got {:?}",
+            lw.disabled
+        );
         assert!(lw.rules.is_empty());
     }
 
@@ -315,7 +331,7 @@ command = "my-engine"
         let config: RewriteConfig = toml::from_str(toml_str).unwrap();
         let ext = config.permissions.unwrap().external.unwrap();
         assert_eq!(ext.command, "my-engine");
-        assert!(ext.args.is_empty());
+        assert!(ext.args.is_empty(), "expected empty, got {:?}", ext.args);
         assert_eq!(ext.timeout_ms, 5000);
         assert_eq!(
             ext.on_error,
@@ -368,7 +384,11 @@ commands = ["kubectl", "doctl"]
 ";
         let config: RewriteConfig = toml::from_str(toml_str).unwrap();
         let t = config.transparent.unwrap();
-        assert!(t.commands.is_empty());
+        assert!(
+            t.commands.is_empty(),
+            "expected empty, got {:?}",
+            t.commands
+        );
     }
 
     #[test]

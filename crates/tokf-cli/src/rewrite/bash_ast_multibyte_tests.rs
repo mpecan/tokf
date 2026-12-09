@@ -58,5 +58,5 @@ fn split_compound_multibyte_separators() {
     );
 
     assert_eq!(segs[2].0, "ls | grep tokf");
-    assert!(segs[2].1.is_empty());
+    assert!(segs[2].1.is_empty(), "expected empty, got {:?}", segs[2].1);
 }

@@ -191,8 +191,14 @@ mod tests {
     fn detect_all_returns_vec() {
         let tools = detect_all();
         for t in &tools {
-            assert!(!t.display_name.is_empty());
-            assert!(!t.evidence.is_empty());
+            assert!(
+                !t.display_name.is_empty(),
+                "expected `t.display_name` to be non-empty"
+            );
+            assert!(
+                !t.evidence.is_empty(),
+                "expected `t.evidence` to be non-empty"
+            );
         }
     }
 

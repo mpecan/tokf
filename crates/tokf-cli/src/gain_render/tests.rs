@@ -226,13 +226,13 @@ fn color_mode_colored_has_ansi() {
 #[test]
 fn color_mode_plain_all_empty() {
     let c = ColorMode::new(false);
-    assert!(c.reset.is_empty());
-    assert!(c.bold.is_empty());
-    assert!(c.dim.is_empty());
-    assert!(c.green.is_empty());
-    assert!(c.cyan.is_empty());
-    assert!(c.yellow.is_empty());
-    assert!(c.magenta.is_empty());
+    assert!(c.reset.is_empty(), "expected empty, got {:?}", c.reset);
+    assert!(c.bold.is_empty(), "expected empty, got {:?}", c.bold);
+    assert!(c.dim.is_empty(), "expected empty, got {:?}", c.dim);
+    assert!(c.green.is_empty(), "expected empty, got {:?}", c.green);
+    assert!(c.cyan.is_empty(), "expected empty, got {:?}", c.cyan);
+    assert!(c.yellow.is_empty(), "expected empty, got {:?}", c.yellow);
+    assert!(c.magenta.is_empty(), "expected empty, got {:?}", c.magenta);
 }
 
 // -- TTY render helpers --

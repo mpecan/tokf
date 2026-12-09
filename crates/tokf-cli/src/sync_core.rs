@@ -243,7 +243,11 @@ mod tests {
 
         // Backdate the file to make it stale
         let old_time = SystemTime::now() - Duration::from_secs(LOCK_STALE_SECS + 60);
-        filetime::set_file_mtime(&lock_file, filetime::FileTime::from_system_time(old_time))
+        fs::File::options()
+            .write(true)
+            .open(&lock_file)
+            .unwrap()
+            .set_times(fs::FileTimes::new().set_modified(old_time))
             .unwrap();
 
         let lock = SyncLock::acquire(&rt);

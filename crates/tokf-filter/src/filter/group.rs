@@ -114,7 +114,7 @@ mod tests {
     fn collect_groups_empty_lines() {
         let config = git_status_group_config();
         let groups = collect_groups(&config, &[]);
-        assert!(groups.is_empty());
+        assert!(groups.is_empty(), "expected empty, got {groups:?}");
     }
 
     #[test]
@@ -123,7 +123,7 @@ mod tests {
         // Lines that don't match ^(.{2}) — too short or no space at position 3
         let lines = vec!["x", "ab"];
         let groups = collect_groups(&config, &lines);
-        assert!(groups.is_empty());
+        assert!(groups.is_empty(), "expected empty, got {groups:?}");
     }
 
     #[test]
@@ -137,7 +137,7 @@ mod tests {
         };
         let lines = vec!["M  src/main.rs"];
         let groups = collect_groups(&config, &lines);
-        assert!(groups.is_empty());
+        assert!(groups.is_empty(), "expected empty, got {groups:?}");
     }
 
     #[test]
