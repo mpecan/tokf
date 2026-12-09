@@ -119,6 +119,7 @@ fn unresolvable_selections_withhold() {
         "--justfile-name=build.just",
         "-qf ci.just test",
         "$DIR/test",
+        "$RECIPE",
     ] {
         assert!(withheld(d.path(), cmd), "{cmd}");
     }

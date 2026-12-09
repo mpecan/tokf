@@ -186,7 +186,13 @@ fn missing_option_values_withhold_without_panicking() {
 #[test]
 fn shell_expanded_paths_withhold() {
     let d = project("all:\n\ttrue\n");
-    for cmd in ["-C $DIR all", "-f ${MK}", "-I ~/mk", "-C `pwd`"] {
+    for cmd in [
+        "-C $DIR all",
+        "-f ${MK}",
+        "-I ~/mk",
+        "-C `pwd`",
+        "-C build-* check",
+    ] {
         assert!(withheld(d.path(), cmd), "{cmd}");
     }
 }
@@ -229,9 +235,39 @@ fn include_dirs_are_searched() {
 }
 
 #[test]
-fn missing_literal_include_is_skipped() {
-    let d = project("-include .depend\nall:\n\ttrue\n");
-    assert!(!withheld(d.path(), ""));
+fn missing_include_withholds() {
+    // make may build a missing include from a rule and then read it.
+    for inc in ["-include .depend", "include shell.mk"] {
+        let d = project(&format!(
+            "{inc}\nshell.mk: ; @printf 'SHELL:=bash' > $@\nall:\n"
+        ));
+        assert!(withheld(d.path(), ""), "{inc}");
+    }
+}
+
+#[test]
+fn computed_assignment_names_withhold() {
+    for line in [
+        "$(shell_name) := /bin/bash",
+        "${n} = bash",
+        "override $(v) ?= x",
+        "pre_$(x) := y",
+        "define $(name)",
+        "lint: $(v) := bash",
+    ] {
+        assert!(COMPUTED_ASSIGNMENT.is_match(line), "{line}");
+    }
+    for line in [
+        "FOO := $(SHELL)",
+        "\t$(MAKE) -C sub",
+        "all: $(OBJS)",
+        "\t$(CC) -o $@ $^",
+        "X = $(Y) $(Z)",
+    ] {
+        assert!(!COMPUTED_ASSIGNMENT.is_match(line), "{line}");
+    }
+    let d = project("shell_name := SHELL\n$(shell_name) := /bin/bash\nall:\n");
+    assert!(withheld(d.path(), "all"));
 }
 
 #[test]

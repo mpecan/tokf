@@ -183,7 +183,12 @@ fn a_cd_earlier_in_the_command_withholds() {
         "SHELL := bash\npipe:\n\tfalse | true\n",
     )
     .unwrap();
-    for cmd in ["cd sub && make pipe", "pushd sub; make pipe"] {
+    for cmd in [
+        "cd sub && make pipe",
+        "pushd sub; make pipe",
+        "command cd sub && make pipe",
+        "builtin cd sub && make pipe",
+    ] {
         assert_eq!(rewrite_at(cmd, p.path()), cmd, "{cmd}");
     }
 }

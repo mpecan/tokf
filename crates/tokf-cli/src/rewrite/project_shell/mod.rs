@@ -126,10 +126,19 @@ impl<'a> ShellGuard<'a> {
     }
 }
 
-/// True when a segment runs a builtin that changes the working directory.
+/// True when a segment runs a builtin that changes the working directory,
+/// directly or behind `command`/`builtin` (`command cd sub`).
 fn changes_directory(segment: &str) -> bool {
-    first_command_basename(segment.trim())
-        .is_some_and(|name| matches!(name.as_str(), "cd" | "pushd" | "popd"))
+    let Some(words) = ParsedCommand::parse(segment.trim()).and_then(|p| p.command_words()) else {
+        // Unparseable: fall back to the first word alone.
+        return first_command_basename(segment.trim())
+            .is_some_and(|name| matches!(name.as_str(), "cd" | "pushd" | "popd"));
+    };
+    words
+        .iter()
+        .map(|w| crate::config::extract_basename(w))
+        .find(|w| !matches!(*w, "command" | "builtin") && !w.starts_with('-'))
+        .is_some_and(|name| matches!(name, "cd" | "pushd" | "popd"))
 }
 
 /// The outcome of looking for an option's value at `args[*i]`.
@@ -175,11 +184,13 @@ fn option_value(args: &[String], i: &mut usize, short: &str, long: &[&str]) -> O
 }
 
 /// Why `value`, a path from the command line, cannot be resolved without
-/// the shell: parameter or command expansion, a `~` home directory, or
+/// the shell: parameter or command expansion, a glob or brace expansion
+/// (`-C build-*`), a `~` home directory, or
 /// quoting left inside the word (`--file="build.mk"`, `shell\ x.mk`) —
 /// `command_words` strips only quotes around a whole word.
 fn unresolved(value: &str) -> Verdict {
-    (value.contains(['$', '`', '\'', '"', '\\']) || value.starts_with('~')).then(|| {
+    let shell_syntax = ['$', '`', '\'', '"', '\\', '*', '?', '[', '{'];
+    (value.contains(shell_syntax) || value.starts_with('~')).then(|| {
         format!("`{value}` is quoted or expanded by the shell, so the file it names is not known")
     })
 }
@@ -260,6 +271,9 @@ mod tests {
         assert!(unresolved("\"build.mk\"").is_some());
         assert!(unresolved("'b.mk'").is_some());
         assert!(unresolved("a\\ b.mk").is_some());
+        assert!(unresolved("build-*").is_some());
+        assert!(unresolved("b?").is_some());
+        assert!(unresolved("{a,b}").is_some());
         assert!(unresolved("sub/dir").is_none());
     }
 
@@ -268,6 +282,10 @@ mod tests {
         assert!(changes_directory("cd sub"));
         assert!(changes_directory(" pushd ../x"));
         assert!(changes_directory("popd"));
+        assert!(changes_directory("command cd sub"));
+        assert!(changes_directory("builtin cd sub"));
+        assert!(changes_directory("command -p cd sub"));
+        assert!(!changes_directory("command make check"));
         assert!(!changes_directory("make check"));
         assert!(!changes_directory("cdk deploy"));
     }

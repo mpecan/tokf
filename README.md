@@ -1857,15 +1857,16 @@ tokf only **reads** these files; it never runs `make`, `just` or anything else t
 
 **When in doubt, the command is left alone.** Changing the shell when tokf shouldn't breaks recipes; leaving it alone only means recipe lines aren't filtered. So the wrapper is also withheld when tokf can't tell for sure:
 
-- the command changes directory first (`cd sub && make check`), since tokf can't know where `make` will run;
-- a path comes from the shell or keeps quoting inside it (`make -C "$DIR"`, `just -f ~/x.just`, `make --file="build.mk"`);
+- the command changes directory first (`cd sub && make check`, also behind `command` or `builtin`), since tokf can't know where `make` will run;
+- a path comes from the shell or keeps quoting inside it (`make -C "$DIR"`, `make -C build-*`, `just -f ~/x.just`, `just "$RECIPE"`, `make --file="build.mk"`);
 - make reads its makefile from stdin (`make -f -`), or the command mentions `MAKEFILES`, whose extra makefiles tokf does not follow;
-- an include is built from variables, a glob or `~`, or escapes a space in its name (`include $(ROOT)/mk/*.mk`, `include ~/shell.mk`, `include shell\ config.mk`);
+- an include is built from variables, a glob or `~`, escapes a space in its name, or doesn't exist yet (`include $(ROOT)/mk/*.mk`, `include ~/shell.mk`, `include shell\ config.mk`, `-include .depend`). make can generate a missing include from a rule and then read it, so its contents are unknown;
+- a variable's name is computed (`$(name) := /bin/bash`), since it could be `SHELL`;
 - an option spelling tokf doesn't parse could pick another directory or file (`make -sC sub`, `make --dir=sub`, `just -qf other.just`), just is told to use the global justfile or another justfile name (`-g`, `--justfile-name`), or an option is missing its value;
 - a justfile uses `set fallback`, or an `import`/`mod` that tokf can't follow (a `~` path, a multi-line string);
 - a project file can't be read in full (not a regular file, over 4 MiB, unreadable), or the command can't be parsed.
 
-With no justfile or makefile at all, nothing is checked and the wrapper applies as usual. A literal include that doesn't exist (such as `-include .depend`) is skipped, as make itself skips it. `tokf rewrite --verbose` prints the reason whenever a wrapper is skipped:
+With no justfile or makefile at all, nothing is checked and the wrapper applies as usual. `tokf rewrite --verbose` prints the reason whenever a wrapper is skipped:
 
 ```sh
 $ tokf rewrite --verbose "make -sC sub all"

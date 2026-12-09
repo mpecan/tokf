@@ -138,6 +138,10 @@ fn locate(cwd: &Path, args: &[String]) -> Result<Option<PathBuf>, String> {
 /// Where just searches for the justfile of `recipe`: `sub/` for a
 /// `sub/recipe` path, else `cwd`.
 fn recipe_search_dir(cwd: &Path, recipe: &str) -> Result<PathBuf, String> {
+    // Checked whole first: `just "$RECIPE"` may expand to `sub/recipe`.
+    if let Some(reason) = unresolved(recipe) {
+        return Err(reason);
+    }
     let Some((dir, _)) = recipe.rsplit_once('/') else {
         return Ok(cwd.to_path_buf());
     };
