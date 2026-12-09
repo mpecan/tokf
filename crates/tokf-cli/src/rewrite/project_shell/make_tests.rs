@@ -40,6 +40,20 @@ fn assignment_shapes() {
         assert!(SHELL_ASSIGNMENT.is_match(line), "{line}");
     }
     for line in [
+        "define SHELL",
+        "define .SHELLFLAGS =",
+        "override define SHELL :=",
+        "export define SHELL",
+    ] {
+        assert!(SHELL_DEFINE.is_match(line), "{line}");
+    }
+    for line in ["define SHELLCHECK", "define MYSHELL", "# define SHELL"] {
+        assert!(
+            !SHELL_DEFINE.is_match(line.split('#').next().unwrap()),
+            "{line}"
+        );
+    }
+    for line in [
         "MYSHELL := zsh",
         "SHELLCHECK := shellcheck",
         "run: ; $(SHELL) script.sh",
@@ -66,6 +80,34 @@ fn no_makefile_is_default() {
 fn shell_assignment_is_detected() {
     let d = project("SHELL := bash\ncheck:\n\ttrue\n");
     assert!(withheld(d.path(), "check"));
+}
+
+#[test]
+fn define_shell_is_detected() {
+    let d = project("define SHELL\n/bin/bash\nendef\nall:\n\ttrue\n");
+    assert!(withheld(d.path(), "all"));
+}
+
+#[test]
+fn stdin_makefile_withholds() {
+    let d = project("all:\n\ttrue\n");
+    assert!(withheld(d.path(), "-f - all"));
+    assert!(withheld(d.path(), "--file=- all"));
+}
+
+#[test]
+fn quoted_option_values_withhold() {
+    let d = project("all:\n\ttrue\n");
+    fs::write(d.path().join("build.mk"), "all:\n\ttrue\n").unwrap();
+    // As `command_words` leaves them: quotes inside the word survive.
+    assert!(withheld(d.path(), "--file=\"build.mk\" all"));
+    assert!(withheld(d.path(), "-f'build.mk' all"));
+}
+
+#[test]
+fn escaped_space_include_withholds() {
+    let d = project("include mk/shell\\ config.mk\nall:\n");
+    assert!(withheld(d.path(), ""));
 }
 
 #[test]

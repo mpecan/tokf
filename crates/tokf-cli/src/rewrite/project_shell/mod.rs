@@ -67,6 +67,10 @@ pub struct ShellGuard<'a> {
     /// True when some segment of the command line changes directory, so the
     /// directory a later `make`/`just` runs in is not `cwd`.
     dir_changed: bool,
+    /// True when the command line mentions `MAKEFILES`: make reads the files
+    /// it names before the makefile, and an env prefix or `export` is not
+    /// something the guard resolves.
+    makefiles_set: bool,
     verbose: bool,
 }
 
@@ -75,6 +79,7 @@ impl<'a> ShellGuard<'a> {
         Self {
             cwd: rt.cwd(),
             dir_changed: segments.iter().any(|(seg, _)| changes_directory(seg)),
+            makefiles_set: segments.iter().any(|(seg, _)| seg.contains("MAKEFILES")),
             verbose,
         }
     }
@@ -111,6 +116,9 @@ impl<'a> ShellGuard<'a> {
             return Some("the command could not be parsed".to_string());
         };
         match crate::config::extract_basename(program) {
+            "make" if self.makefiles_set => {
+                Some("`MAKEFILES` names extra makefiles that tokf does not follow".to_string())
+            }
             "make" => make::own_shell(cwd, args),
             "just" => just::own_shell(cwd, args),
             _ => None,
@@ -167,10 +175,13 @@ fn option_value(args: &[String], i: &mut usize, short: &str, long: &[&str]) -> O
 }
 
 /// Why `value`, a path from the command line, cannot be resolved without
-/// the shell: parameter or command expansion, or a `~` home directory.
+/// the shell: parameter or command expansion, a `~` home directory, or
+/// quoting left inside the word (`--file="build.mk"`, `shell\ x.mk`) —
+/// `command_words` strips only quotes around a whole word.
 fn unresolved(value: &str) -> Verdict {
-    (value.contains(['$', '`']) || value.starts_with('~'))
-        .then(|| format!("`{value}` is expanded by the shell, so the file it names is not known"))
+    (value.contains(['$', '`', '\'', '"', '\\']) || value.starts_with('~')).then(|| {
+        format!("`{value}` is quoted or expanded by the shell, so the file it names is not known")
+    })
 }
 
 /// Read a project file for scanning, failing closed.
@@ -246,6 +257,9 @@ mod tests {
         assert!(unresolved("${DIR}/x").is_some());
         assert!(unresolved("`pwd`").is_some());
         assert!(unresolved("~/x").is_some());
+        assert!(unresolved("\"build.mk\"").is_some());
+        assert!(unresolved("'b.mk'").is_some());
+        assert!(unresolved("a\\ b.mk").is_some());
         assert!(unresolved("sub/dir").is_none());
     }
 

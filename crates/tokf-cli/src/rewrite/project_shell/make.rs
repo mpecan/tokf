@@ -41,6 +41,13 @@ static SHELL_ASSIGNMENT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?:^|[\s:;])(?:SHELL|\.SHELLFLAGS)\s*(?::{1,3}=|[?+!]?=)").unwrap()
 });
 
+/// A multi-line `define SHELL` … `endef`, with any modifiers and operator.
+static SHELL_DEFINE: LazyLock<Regex> = LazyLock::new(|| {
+    #[allow(clippy::unwrap_used)] // a literal pattern, covered by the tests below
+    Regex::new(r"^\s*(?:(?:override|export|private)\s+)*define\s+(?:SHELL|\.SHELLFLAGS)(?:\s|$)")
+        .unwrap()
+});
+
 /// An `include`, `-include` or `sinclude` directive, capturing its targets.
 static INCLUDE: LazyLock<Regex> = LazyLock::new(|| {
     #[allow(clippy::unwrap_used)] // a literal pattern, covered by the tests below
@@ -99,6 +106,9 @@ fn invocation(cwd: &Path, args: &[String]) -> Result<Invocation, String> {
                     return Err(reason);
                 }
                 match short {
+                    "-f" if v == "-" => {
+                        return Err("the makefile is read from stdin".to_string());
+                    }
                     "-C" => inv.dir = inv.dir.join(v),
                     "-f" => files.push(v),
                     _ => includes.push(v),
@@ -191,15 +201,17 @@ fn scan(inv: &Invocation, file: &Path, depth: usize, seen: &mut HashSet<PathBuf>
     let mut includes = Vec::new();
     for line in logical_lines(&text) {
         let code = line.split('#').next().unwrap_or_default();
-        if SHELL_ASSIGNMENT.is_match(code) {
+        if SHELL_ASSIGNMENT.is_match(code) || SHELL_DEFINE.is_match(code) {
             return Some(format!("{} sets SHELL or .SHELLFLAGS", file.display()));
         }
         let Some(caps) = INCLUDE.captures(code) else {
             continue;
         };
         for target in caps[1].split_whitespace() {
-            // `~` is expanded by make itself, like a variable or a glob.
-            if target.contains(['$', '*', '?', '[']) || target.starts_with('~') {
+            // `~` is expanded by make itself, like a variable or a glob, and
+            // a backslash escapes a space inside one name (`shell\ x.mk`),
+            // which splitting on whitespace would get wrong.
+            if target.contains(['$', '*', '?', '[', '\\']) || target.starts_with('~') {
                 return Some(format!(
                     "{} includes `{target}`, which only make can resolve",
                     file.display()

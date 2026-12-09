@@ -212,3 +212,21 @@ fn shell_expanded_paths_withhold() {
         assert_eq!(rewrite_at(cmd, p.path()), cmd, "{cmd}");
     }
 }
+
+#[test]
+fn makefiles_variable_withholds_make() {
+    // make reads `MAKEFILES` before the makefile; the guard does not follow it.
+    let p = project("Makefile", "all:\n\ttrue\n");
+    for cmd in [
+        "MAKEFILES=shell.mk make all",
+        "export MAKEFILES=shell.mk; make all",
+    ] {
+        assert_eq!(rewrite_at(cmd, p.path()), cmd, "{cmd}");
+    }
+    // `just` is not affected by `MAKEFILES`.
+    let j = project("justfile", "t:\n    true\n");
+    assert_eq!(
+        rewrite_at("MAKEFILES=x just t", j.path()),
+        "MAKEFILES=x just --shell tokf --shell-arg -cu t"
+    );
+}
