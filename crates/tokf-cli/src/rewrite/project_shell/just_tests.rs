@@ -85,6 +85,12 @@ fn options_with_values_do_not_end_the_scan() {
         "--set x 1 --color always -f ci.just test"
     ));
     assert!(withheld(d.path(), "X=1 -f ci.just test"));
+    // Long flags without a value must not end the scan either.
+    assert!(withheld(d.path(), "--quiet -f ci.just test"));
+    assert!(withheld(
+        d.path(),
+        "--yes --verbose --justfile ci.just test"
+    ));
 }
 
 #[test]
@@ -105,6 +111,8 @@ fn unresolvable_selections_withhold() {
         "-f",
         "-f missing.just",
         "-g test",
+        "--justfile-name build.just test",
+        "--justfile-name=build.just",
         "-qf ci.just test",
         "$DIR/test",
     ] {

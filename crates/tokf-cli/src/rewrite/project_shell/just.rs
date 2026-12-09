@@ -19,8 +19,9 @@ use regex::Regex;
 use super::{MAX_DEPTH, Opt, Verdict, option_value, read_project_file, unresolved};
 
 /// just options that take a separate value, so that value is not mistaken
-/// for the recipe. An option missing here makes its value look like the
-/// recipe, which only ends the option scan early.
+/// for the recipe — from `just --help` (1.58). One added later and missing
+/// here makes its value look like the recipe, which ends the option scan
+/// early; `--set` takes two values and is handled on its own.
 const VALUE_OPTIONS: &[&str] = &[
     "--alias-style",
     "--ceiling",
@@ -28,13 +29,17 @@ const VALUE_OPTIONS: &[&str] = &[
     "--color",
     "--command-color",
     "--completions",
+    "--cygpath",
+    "--dotenv-command",
     "--dotenv-filename",
     "--dotenv-path",
     "--dump-format",
+    "--evaluate-format",
     "--group",
+    "--indentation",
+    "--jobs",
     "--list-heading",
     "--list-prefix",
-    "--request",
     "--shell",
     "--shell-arg",
     "--show",
@@ -43,6 +48,7 @@ const VALUE_OPTIONS: &[&str] = &[
     "--usage",
     "--working-directory",
     "-E",
+    "-F",
     "-d",
     "-s",
 ];
@@ -109,37 +115,61 @@ fn locate(cwd: &Path, args: &[String]) -> Result<Option<PathBuf>, String> {
             Opt::Value(v) => return explicit(cwd, &v),
             Opt::No => {}
         }
-        if arg == "-g" || arg == "--global-justfile" {
-            return Err("the global justfile is not inspected".to_string());
-        }
-        if arg == "--" || arg == "-c" || arg == "--command" {
-            break;
-        }
-        if arg == "--set" {
-            i += 2;
-        } else if VALUE_OPTIONS.contains(&arg.as_str()) {
-            i += 1;
-        } else if let Some(cluster) = arg.strip_prefix('-').filter(|c| !c.starts_with('-')) {
-            // `-qf other` would select a justfile without matching `-f`.
-            if cluster.len() > 1 && cluster.contains(['f', 'g']) {
-                return Err(format!(
-                    "`{arg}` may select a justfile tokf does not follow"
-                ));
-            }
-        } else if !arg.contains('=') {
-            // The first positional argument: the recipe. `sub/recipe` makes
-            // just search from `sub/`.
-            if let Some((dir, _)) = arg.rsplit_once('/') {
-                if let Some(reason) = unresolved(dir) {
-                    return Err(reason);
+        match classify(arg)? {
+            Arg::Flag => {}
+            Arg::Valued(n) => i += n,
+            Arg::End => break,
+            Arg::Recipe => {
+                // `sub/recipe` makes just search from `sub/`.
+                if let Some((dir, _)) = arg.rsplit_once('/') {
+                    if let Some(reason) = unresolved(dir) {
+                        return Err(reason);
+                    }
+                    search = cwd.join(dir);
                 }
-                search = cwd.join(dir);
+                break;
             }
-            break;
         }
         i += 1;
     }
     Ok(search.ancestors().find_map(justfile_in))
+}
+
+/// What an argument before the recipe is, for [`locate`].
+enum Arg {
+    /// An option without a separate value, or a `NAME=value` override.
+    Flag,
+    /// An option followed by this many value arguments.
+    Valued(usize),
+    /// The end of options with no recipe after it (`--`, `--command`).
+    End,
+    /// The first positional argument: the recipe.
+    Recipe,
+}
+
+/// Classify `arg`, or say why the justfile it selects cannot be known.
+fn classify(arg: &str) -> Result<Arg, String> {
+    let name = arg.split('=').next().unwrap_or_default();
+    if matches!(name, "-g" | "--global-justfile" | "--justfile-name") {
+        return Err(format!("`{name}` selects a justfile tokf does not follow"));
+    }
+    Ok(match arg {
+        "--" | "-c" | "--command" => Arg::End,
+        "--set" => Arg::Valued(2),
+        _ if VALUE_OPTIONS.contains(&arg) => Arg::Valued(1),
+        _ if arg.starts_with("--") => Arg::Flag,
+        _ if arg.starts_with('-') => {
+            // `-qf other` would select a justfile without matching `-f`.
+            if arg.chars().count() > 2 && arg.contains(['f', 'g']) {
+                return Err(format!(
+                    "`{arg}` may select a justfile tokf does not follow"
+                ));
+            }
+            Arg::Flag
+        }
+        _ if arg.contains('=') => Arg::Flag,
+        _ => Arg::Recipe,
+    })
 }
 
 /// An explicit `--justfile`, which must be a file tokf can read.

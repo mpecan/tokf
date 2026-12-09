@@ -139,7 +139,10 @@ fn check_unfollowed(arg: &str) -> Result<(), String> {
 /// letter (`sC`, `kf`). A lone letter, or one leading the cluster, is the
 /// option itself and is parsed by [`option_value`].
 fn cluster_selects_path(cluster: &str) -> bool {
-    cluster.len() > 1 && cluster[1..].contains(['C', 'f', 'I'])
+    cluster
+        .chars()
+        .skip(1)
+        .any(|c| matches!(c, 'C' | 'f' | 'I'))
 }
 
 /// True for a long option (without its `--`) that abbreviates, but does not

@@ -155,7 +155,7 @@ fn unfollowed_option_spellings_withhold() {
     for cmd in ["-sC sub all", "-kf other.mk", "--dir=sub", "--fi other.mk"] {
         assert!(withheld(d.path(), cmd), "{cmd}");
     }
-    for cmd in ["-j4 all", "-s all", "--keep-going", "-k"] {
+    for cmd in ["-j4 all", "-s all", "--keep-going", "-k", "-é", "-ßx"] {
         assert!(!withheld(d.path(), cmd), "{cmd}");
     }
 }
