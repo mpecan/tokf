@@ -174,7 +174,11 @@ mod tests {
     #[test]
     fn reports_a_non_zero_status_from_the_last_stage() {
         let out = run("a\nb\n", "grep zzz", spec()).unwrap();
-        assert!(out.stdout.is_empty());
+        assert!(
+            out.stdout.is_empty(),
+            "expected empty, got {:?}",
+            out.stdout
+        );
         assert_eq!(out.exit_code, 1);
     }
 

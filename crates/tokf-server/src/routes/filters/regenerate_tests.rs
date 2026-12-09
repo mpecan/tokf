@@ -58,7 +58,11 @@ async fn regenerate_processes_published_filter(pool: PgPool) {
     let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(json["processed"], 1);
     assert_eq!(json["skipped"], 0);
-    assert!(json["failed"].as_array().unwrap().is_empty());
+    assert!(
+        json["failed"].as_array().unwrap().is_empty(),
+        "expected empty, got {:?}",
+        json["failed"].as_array().unwrap()
+    );
 
     // Verify examples.json exists in R2
     let examples_key = format!("filters/{hash}/examples.json");
@@ -141,7 +145,11 @@ async fn regenerate_batch_all_processes_existing(pool: PgPool) {
         json["processed"], 2,
         "both filters should be processed, got: {json}"
     );
-    assert!(json["failed"].as_array().unwrap().is_empty());
+    assert!(
+        json["failed"].as_array().unwrap().is_empty(),
+        "expected empty, got {:?}",
+        json["failed"].as_array().unwrap()
+    );
 
     // Verify both have examples
     assert!(

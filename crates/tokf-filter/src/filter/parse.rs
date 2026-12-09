@@ -171,7 +171,11 @@ mod tests {
         let result = run_parse(&config, &[]);
 
         assert!(result.vars.is_empty());
-        assert!(result.group_counts.is_empty());
+        assert!(
+            result.group_counts.is_empty(),
+            "expected empty, got {:?}",
+            result.group_counts
+        );
     }
 
     #[test]

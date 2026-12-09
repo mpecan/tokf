@@ -208,7 +208,11 @@ mod tests {
         let map = collect_sections(&sections, &lines);
         let data = &map["data"];
         assert_eq!(data.lines, vec!["line1", "line2"]);
-        assert!(data.blocks.is_empty());
+        assert!(
+            data.blocks.is_empty(),
+            "expected empty, got {:?}",
+            data.blocks
+        );
         assert_eq!(data.count(), 2);
     }
 
@@ -317,7 +321,11 @@ mod tests {
         )];
         let lines: Vec<&str> = vec!["a", "b", "c"];
         let map = collect_sections(&sections, &lines);
-        assert!(map["data"].lines.is_empty());
+        assert!(
+            map["data"].lines.is_empty(),
+            "expected empty, got {:?}",
+            map["data"].lines
+        );
         assert_eq!(map["data"].count(), 0);
     }
 
@@ -394,7 +402,11 @@ mod tests {
         )];
         let lines: Vec<&str> = vec![];
         let map = collect_sections(&sections, &lines);
-        assert!(map["data"].lines.is_empty());
+        assert!(
+            map["data"].lines.is_empty(),
+            "expected empty, got {:?}",
+            map["data"].lines
+        );
     }
 
     #[test]

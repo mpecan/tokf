@@ -94,7 +94,11 @@ fn shell_redirect_delegates_to_sh() {
         .unwrap();
     assert!(output.status.success());
     // Output was redirected to /dev/null, so stdout should be empty.
-    assert!(String::from_utf8_lossy(&output.stdout).trim().is_empty());
+    assert!(
+        String::from_utf8_lossy(&output.stdout).trim().is_empty(),
+        "expected empty, got {:?}",
+        String::from_utf8_lossy(&output.stdout).trim()
+    );
 }
 
 // --- exit code preservation ---
@@ -409,8 +413,7 @@ fn shell_c_filters_full_path_git() {
     let git_path = Command::new("which")
         .arg("git")
         .output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-        .unwrap_or_default();
+        .map_or_default(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
     if git_path.is_empty() {
         eprintln!("skipping: git not found");
         return;

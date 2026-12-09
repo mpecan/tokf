@@ -27,7 +27,23 @@ db-urls = ["https://github.com/rustsec/advisory-db"]
 yanked = "deny"
 # Advisories consciously accepted, each with a reason and a revisit condition.
 # Keep this list empty where possible; an entry here is a decision, not a TODO.
-ignore = []
+ignore = [
+  # chrono is unmaintained; there is no fixed release. It reaches the tree only
+  # through tokf-server: as a direct dependency and through sqlx's `chrono`
+  # feature, used for Postgres TIMESTAMPTZ columns. Unmaintained, not
+  # vulnerable. Revisit: migrate tokf-server (and the sqlx feature) to `jiff`
+  # or `time`; remove this entry in that change.
+  { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained; no fix; tokf-server migration to jiff/time pending" },
+  # zbus_names, zvariant and zvariant_derive were folded into zbus 6 and are no
+  # longer published on their own. They arrive with zbus 5 through keyring's
+  # Linux Secret Service store (keyring 4.2 -> zbus-secret-service-keyring-store
+  # 1.0.1 -> secret-service 5 / zbus 5); secret-service 6 is on zbus 6, but the
+  # keyring store has not moved to it. Unmaintained, not vulnerable.
+  # Revisit: when a zbus-secret-service-keyring-store on zbus 6 ships.
+  { id = "RUSTSEC-2026-0370", reason = "zvariant merged into zbus 6; keyring's store still on zbus 5" },
+  { id = "RUSTSEC-2026-0371", reason = "zbus_names merged into zbus 6; keyring's store still on zbus 5" },
+  { id = "RUSTSEC-2026-0372", reason = "zvariant_derive merged into zbus 6; keyring's store still on zbus 5" },
+]
 
 [bans]
 # The workspace legitimately carries duplicate versions (sqlx and rusqlite

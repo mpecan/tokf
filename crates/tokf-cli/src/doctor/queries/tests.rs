@@ -112,7 +112,11 @@ fn bursts_does_not_flag_below_threshold() {
         ev("git/diff", "git diff", "2024-01-01T00:00:04Z"),
         ev("git/diff", "git diff", "2024-01-01T00:00:06Z"),
     ];
-    assert!(detect_bursts(&events, 5, 60).is_empty());
+    assert!(
+        detect_bursts(&events, 5, 60).is_empty(),
+        "expected empty, got {:?}",
+        detect_bursts(&events, 5, 60)
+    );
 }
 
 #[test]
@@ -142,12 +146,20 @@ fn bursts_does_not_flag_arg_varying_exploration() {
         ev("f", "git diff qux.rs", "2024-01-01T00:00:06Z"),
         ev("f", "git diff quux.rs", "2024-01-01T00:00:08Z"),
     ];
-    assert!(detect_bursts(&events, 5, 60).is_empty());
+    assert!(
+        detect_bursts(&events, 5, 60).is_empty(),
+        "expected empty, got {:?}",
+        detect_bursts(&events, 5, 60)
+    );
 }
 
 #[test]
 fn bursts_handles_empty_input() {
-    assert!(detect_bursts(&[], 5, 60).is_empty());
+    assert!(
+        detect_bursts(&[], 5, 60).is_empty(),
+        "expected empty, got {:?}",
+        detect_bursts(&[], 5, 60)
+    );
 }
 
 // ─────────────────────── detect_shape_bursts ─────────────────────────
@@ -186,7 +198,11 @@ fn shape_bursts_low_uniqueness_for_exact_repeats() {
 
 #[test]
 fn shape_bursts_empty_input() {
-    assert!(detect_shape_bursts(&[], 5, 60).is_empty());
+    assert!(
+        detect_shape_bursts(&[], 5, 60).is_empty(),
+        "expected empty, got {:?}",
+        detect_shape_bursts(&[], 5, 60)
+    );
 }
 
 // ─────────────────────────── workaround flags ────────────────────────
@@ -231,7 +247,11 @@ fn workaround_handles_format_with_equals() {
 
 #[test]
 fn workaround_empty_input() {
-    assert!(detect_workaround_flags(&[]).is_empty());
+    assert!(
+        detect_workaround_flags(&[]).is_empty(),
+        "expected empty, got {:?}",
+        detect_workaround_flags(&[])
+    );
 }
 
 // ─────────────────────────── detect_empty_chains ─────────────────────
@@ -270,7 +290,11 @@ fn empty_chain_breaks_on_non_empty() {
 #[test]
 fn empty_chain_ignores_single_empty() {
     let events = vec![ev_full("f", "cmd", "2024-01-01T00:00:00Z", 5, 5, 5, 0, 10)];
-    assert!(detect_empty_chains(&events, 60).is_empty());
+    assert!(
+        detect_empty_chains(&events, 60).is_empty(),
+        "expected empty, got {:?}",
+        detect_empty_chains(&events, 60)
+    );
 }
 
 #[test]
@@ -279,12 +303,20 @@ fn empty_chain_respects_window() {
         ev_full("f", "cmd", "2024-01-01T00:00:00Z", 5, 5, 5, 0, 10),
         ev_full("f", "cmd", "2024-01-01T00:05:00Z", 5, 5, 5, 0, 10),
     ];
-    assert!(detect_empty_chains(&events, 60).is_empty());
+    assert!(
+        detect_empty_chains(&events, 60).is_empty(),
+        "expected empty, got {:?}",
+        detect_empty_chains(&events, 60)
+    );
 }
 
 #[test]
 fn empty_chain_empty_input() {
-    assert!(detect_empty_chains(&[], 60).is_empty());
+    assert!(
+        detect_empty_chains(&[], 60).is_empty(),
+        "expected empty, got {:?}",
+        detect_empty_chains(&[], 60)
+    );
 }
 
 // ─────────────────────────── negative savings ────────────────────────
@@ -312,7 +344,11 @@ fn negative_savings_skips_saving_filters() {
         0,
         10,
     )];
-    assert!(compute_negative_savings(&events).is_empty());
+    assert!(
+        compute_negative_savings(&events).is_empty(),
+        "expected empty, got {:?}",
+        compute_negative_savings(&events)
+    );
 }
 
 #[test]
@@ -327,7 +363,11 @@ fn negative_savings_skips_legacy_zero_raw() {
         0,
         10,
     )];
-    assert!(compute_negative_savings(&events).is_empty());
+    assert!(
+        compute_negative_savings(&events).is_empty(),
+        "expected empty, got {:?}",
+        compute_negative_savings(&events)
+    );
 }
 
 // ─────────────────────────── compute_filter_stats ────────────────────

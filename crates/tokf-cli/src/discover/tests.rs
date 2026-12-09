@@ -327,7 +327,7 @@ fn extract_keys_strips_heredoc() {
 fn extract_keys_filters_empty() {
     // A command that produces only non-command fragments
     let keys = extract_group_keys("\"just a string\"");
-    assert!(keys.is_empty());
+    assert!(keys.is_empty(), "expected empty, got {keys:?}");
 }
 
 // --- discover results grouping ---

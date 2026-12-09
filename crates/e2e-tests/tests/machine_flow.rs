@@ -16,7 +16,7 @@ async fn register_machine_via_client(pool: PgPool) {
 
     assert_eq!(registered.machine_id, machine_id);
     assert_eq!(registered.hostname, "e2e-laptop");
-    assert!(!registered.created_at.is_empty());
+    assert_ne!(registered.created_at, "");
 }
 
 /// Register a machine → list machines → verify it appears.

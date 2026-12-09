@@ -217,13 +217,21 @@ mod tests {
         // Interior punctuation is preserved.
         assert_eq!(atom_list("(src/main.rs):"), vec!["src/main.rs"]);
         // Too short after trimming.
-        assert!(atom_list("(abc),").is_empty());
+        assert!(
+            atom_list("(abc),").is_empty(),
+            "expected empty, got {:?}",
+            atom_list("(abc),")
+        );
     }
 
     #[test]
     fn atom_extraction_min_length_is_chars_not_bytes() {
         // 5 chars, 10 bytes -> excluded.
-        assert!(atom_list("\u{3b1}\u{3b1}\u{3b1}\u{3b1}\u{3b1}").is_empty());
+        assert!(
+            atom_list("\u{3b1}\u{3b1}\u{3b1}\u{3b1}\u{3b1}").is_empty(),
+            "expected empty, got {:?}",
+            atom_list("\u{3b1}\u{3b1}\u{3b1}\u{3b1}\u{3b1}")
+        );
         // 6 chars -> included.
         assert_eq!(
             atom_list("\u{3b1}\u{3b1}\u{3b1}\u{3b1}\u{3b1}\u{3b1}").len(),
