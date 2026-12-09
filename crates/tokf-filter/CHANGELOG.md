@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.2.55](https://github.com/mpecan/tokf/compare/tokf-filter-v0.2.54...tokf-filter-v0.2.55) (2026-12-09)
+
+
+### Miscellaneous
+
+* **tokf-filter:** Synchronize workspace versions
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * tokf-common bumped from 0.2.54 to 0.2.55
+
 ## [0.2.54](https://github.com/mpecan/tokf/compare/tokf-filter-v0.2.53...tokf-filter-v0.2.54) (2026-09-06)
 
 

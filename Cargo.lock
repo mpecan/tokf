@@ -1276,7 +1276,7 @@ checksum = "92773504d58c093f6de2459af4af33faa518c13451eb8f2b5698ed3d36e7c813"
 
 [[package]]
 name = "e2e-tests"
-version = "0.1.42"
+version = "0.1.43"
 dependencies = [
  "anyhow",
  "axum",
@@ -4080,7 +4080,7 @@ checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
 
 [[package]]
 name = "tokf"
-version = "0.2.54"
+version = "0.2.55"
 dependencies = [
  "anyhow",
  "clap",
@@ -4119,7 +4119,7 @@ dependencies = [
 
 [[package]]
 name = "tokf-common"
-version = "0.2.54"
+version = "0.2.55"
 dependencies = [
  "bpe-openai",
  "regex",
@@ -4133,7 +4133,7 @@ dependencies = [
 
 [[package]]
 name = "tokf-filter"
-version = "0.2.54"
+version = "0.2.55"
 dependencies = [
  "anyhow",
  "mlua",
@@ -4147,14 +4147,14 @@ dependencies = [
 
 [[package]]
 name = "tokf-hook-types"
-version = "0.2.54"
+version = "0.2.55"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "tokf-server"
-version = "0.2.54"
+version = "0.2.55"
 dependencies = [
  "anyhow",
  "async-trait",
