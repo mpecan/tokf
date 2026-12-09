@@ -1,86 +1,158 @@
 //! Does the justfile a `just` command would read set its own shell?
 //!
 //! `just --shell tokf` replaces the justfile's `set shell := […]` outright.
-//! The justfile itself is read first: a top-level `set shell` settles it
-//! without starting a process, and a justfile with no `import` or `mod`
-//! cannot get a shell setting from anywhere else.
+//! The justfile is read as text, and so is every file it pulls in with
+//! `import` or `mod`: a module's `set shell` governs its own recipes, and the
+//! command line does not reliably say which recipe runs, so any of them
+//! counts.
 //!
-//! Only when the justfile pulls in other files is just asked, through
-//! `just --dump --dump-format json`, which reports the effective settings of
-//! the root and every module. A dump parses the justfile without evaluating
-//! it — backticks and recipes are not run — so this executes no project code.
+//! Nothing is executed. An earlier version asked `just --dump` for the
+//! effective settings, but that runs whichever `just` the command names —
+//! `./just` included — from the hook, before the command is approved.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::LazyLock;
 
 use regex::Regex;
-use serde_json::Value;
 
-use super::option_value;
+use super::{MAX_DEPTH, Opt, Verdict, option_value, read_project_file, unresolved};
 
-/// A top-level shell setting. Settings must start at column 0; indented
-/// lines are recipe bodies.
+/// just options that take a separate value, so that value is not mistaken
+/// for the recipe. An option missing here makes its value look like the
+/// recipe, which only ends the option scan early.
+const VALUE_OPTIONS: &[&str] = &[
+    "--alias-style",
+    "--ceiling",
+    "--chooser",
+    "--color",
+    "--command-color",
+    "--completions",
+    "--dotenv-filename",
+    "--dotenv-path",
+    "--dump-format",
+    "--group",
+    "--list-heading",
+    "--list-prefix",
+    "--request",
+    "--shell",
+    "--shell-arg",
+    "--show",
+    "--tempdir",
+    "--timestamp-format",
+    "--usage",
+    "--working-directory",
+    "-E",
+    "-d",
+    "-s",
+];
+
+/// A top-level shell setting. Settings start at column 0; indented lines are
+/// recipe bodies.
 static SET_SHELL: LazyLock<Regex> = LazyLock::new(|| {
-    #[allow(clippy::unwrap_used)] // a literal pattern, covered by the tests below
+    #[allow(clippy::unwrap_used)] // a literal pattern, covered by the tests
     Regex::new(r"(?m)^set\s+shell\b").unwrap()
 });
 
 /// The Windows-only shell settings, which matter only where just honours them.
 static SET_WINDOWS_SHELL: LazyLock<Regex> = LazyLock::new(|| {
-    #[allow(clippy::unwrap_used)] // a literal pattern, covered by the tests below
+    #[allow(clippy::unwrap_used)] // a literal pattern, covered by the tests
     Regex::new(r"(?m)^set\s+windows-(?:shell|powershell)\b").unwrap()
 });
 
-/// An `import` or `mod` statement: another file whose settings may apply.
-static SUBFILE: LazyLock<Regex> = LazyLock::new(|| {
-    #[allow(clippy::unwrap_used)] // a literal pattern, covered by the tests below
-    Regex::new(r"(?m)^(?:import|mod)\??\s").unwrap()
+/// `set fallback`: a recipe missing here is looked up in parent justfiles,
+/// which this does not follow.
+static SET_FALLBACK: LazyLock<Regex> = LazyLock::new(|| {
+    #[allow(clippy::unwrap_used)] // a literal pattern, covered by the tests
+    Regex::new(r"(?m)^set\s+fallback\s*(?::=\s*true\s*)?(?:#.*)?$").unwrap()
+});
+
+/// `import 'path'` / `import? "path"`, with a plain quoted path.
+static IMPORT: LazyLock<Regex> = LazyLock::new(|| {
+    #[allow(clippy::unwrap_used)] // a literal pattern, covered by the tests
+    Regex::new(r#"^import\??\s+(?:'([^']*)'|"([^"\\]*)")\s*(?:#.*)?$"#).unwrap()
+});
+
+/// `mod name` / `mod? name 'path'`.
+static MOD: LazyLock<Regex> = LazyLock::new(|| {
+    #[allow(clippy::unwrap_used)] // a literal pattern, covered by the tests
+    Regex::new(
+        r#"^mod\??\s+([A-Za-z_][A-Za-z0-9_-]*)(?:\s+(?:'([^']*)'|"([^"\\]*)"))?\s*(?:#.*)?$"#,
+    )
+    .unwrap()
 });
 
 /// Why the wrapper must not apply, or `None` when the recipes would run
 /// under just's default `sh -cu` anyway.
-///
-/// `program` is the command word as typed, so a dump asks the same `just`
-/// the command would run.
-pub(super) fn own_shell(cwd: &Path, program: &str, args: &[String]) -> Option<String> {
-    let justfile = justfile(cwd, args)?;
-    let Ok(text) = std::fs::read_to_string(&justfile) else {
-        return Some(format!("{} could not be read", justfile.display()));
+pub(super) fn own_shell(cwd: &Path, args: &[String]) -> Verdict {
+    let justfile = match locate(cwd, args) {
+        Err(reason) => return Some(reason),
+        // No justfile: just fails on its own, so the wrapper changes nothing.
+        Ok(None) => return None,
+        Ok(Some(path)) => path,
     };
-    if text_sets_shell(&text) {
-        return Some(format!("{} sets `set shell`", justfile.display()));
-    }
-    if !SUBFILE.is_match(&text) {
-        return None;
-    }
-    match dump(cwd, program, &justfile) {
-        Some(json) if !dump_sets_shell(&json) => None,
-        Some(_) => Some(format!(
-            "{} sets a shell in an imported file or module",
-            justfile.display()
-        )),
-        None => Some(format!(
-            "{} imports other files and `just --dump` could not report their settings",
-            justfile.display()
-        )),
-    }
+    scan(&justfile, 0, &mut HashSet::new())
 }
 
-/// The justfile `just` would use: the one named by `-f`/`--justfile`, else
-/// the nearest `justfile` (any case) or `.justfile` in `cwd` or above it.
+/// The justfile `just` would read: the one named by `-f`/`--justfile`, else
+/// the nearest one at or above the search directory — `cwd`, or `sub/` for a
+/// `sub/recipe` argument.
 ///
-/// `None` means there is no justfile at all. just fails on its own then, so
-/// the wrapper changes nothing and keeps today's behaviour.
-fn justfile(cwd: &Path, args: &[String]) -> Option<PathBuf> {
+/// Only options before the first positional argument are read: everything
+/// after the recipe is the recipe's own arguments (`just deploy -f x`).
+fn locate(cwd: &Path, args: &[String]) -> Result<Option<PathBuf>, String> {
+    let mut search = cwd.to_path_buf();
     let mut i = 0;
-    while i < args.len() {
-        if let Some(f) = option_value(args, &mut i, "-f", &["--justfile"]) {
-            return Some(cwd.join(f)).filter(|p| p.is_file());
+    while let Some(arg) = args.get(i) {
+        match option_value(args, &mut i, "-f", &["--justfile"]) {
+            Opt::Missing => return Err("`--justfile` is missing its value".to_string()),
+            Opt::Value(v) => return explicit(cwd, &v),
+            Opt::No => {}
+        }
+        if arg == "-g" || arg == "--global-justfile" {
+            return Err("the global justfile is not inspected".to_string());
+        }
+        if arg == "--" || arg == "-c" || arg == "--command" {
+            break;
+        }
+        if arg == "--set" {
+            i += 2;
+        } else if VALUE_OPTIONS.contains(&arg.as_str()) {
+            i += 1;
+        } else if let Some(cluster) = arg.strip_prefix('-').filter(|c| !c.starts_with('-')) {
+            // `-qf other` would select a justfile without matching `-f`.
+            if cluster.len() > 1 && cluster.contains(['f', 'g']) {
+                return Err(format!(
+                    "`{arg}` may select a justfile tokf does not follow"
+                ));
+            }
+        } else if !arg.contains('=') {
+            // The first positional argument: the recipe. `sub/recipe` makes
+            // just search from `sub/`.
+            if let Some((dir, _)) = arg.rsplit_once('/') {
+                if let Some(reason) = unresolved(dir) {
+                    return Err(reason);
+                }
+                search = cwd.join(dir);
+            }
+            break;
         }
         i += 1;
     }
-    cwd.ancestors().find_map(justfile_in)
+    Ok(search.ancestors().find_map(justfile_in))
+}
+
+/// An explicit `--justfile`, which must be a file tokf can read.
+fn explicit(cwd: &Path, value: &str) -> Result<Option<PathBuf>, String> {
+    if let Some(reason) = unresolved(value) {
+        return Err(reason);
+    }
+    let path = cwd.join(value);
+    if path.is_file() {
+        Ok(Some(path))
+    } else {
+        Err(format!("the justfile {} was not found", path.display()))
+    }
 }
 
 /// The justfile in `dir`, matching just's own case-insensitive lookup.
@@ -95,175 +167,106 @@ fn justfile_in(dir: &Path) -> Option<PathBuf> {
         .map(|entry| entry.path())
 }
 
-fn text_sets_shell(text: &str) -> bool {
-    SET_SHELL.is_match(text) || (cfg!(windows) && SET_WINDOWS_SHELL.is_match(text))
-}
-
-/// Run `just --dump --dump-format json` against `justfile`.
+/// Why `file`, or a file it imports or declares as a module, means the
+/// wrapper must be withheld.
 ///
-/// A program typed with a path resolves against the command's directory, as
-/// the shell would; a bare `just` is looked up on `PATH`.
-fn dump(cwd: &Path, program: &str, justfile: &Path) -> Option<Value> {
-    let program = if program.contains(['/', '\\']) {
-        cwd.join(program)
-    } else {
-        PathBuf::from(program)
-    };
-    let output = Command::new(program)
-        .arg("--justfile")
-        .arg(justfile)
-        .args(["--dump", "--dump-format", "json"])
-        .current_dir(cwd)
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
-    if !output.status.success() {
+/// A missing import or module file is skipped: an optional one (`import?`)
+/// is meant to be absent, and a required one makes just fail by itself.
+fn scan(file: &Path, depth: usize, seen: &mut HashSet<PathBuf>) -> Verdict {
+    if depth > MAX_DEPTH {
+        return Some(format!(
+            "{} nests imports too deeply to follow",
+            file.display()
+        ));
+    }
+    if !seen.insert(file.to_path_buf()) {
         return None;
     }
-    serde_json::from_slice(&output.stdout).ok()
+    let text = match read_project_file(file) {
+        Err(reason) => return Some(reason),
+        Ok(None) => return None,
+        Ok(Some(text)) => text,
+    };
+    if SET_SHELL.is_match(&text) || (cfg!(windows) && SET_WINDOWS_SHELL.is_match(&text)) {
+        return Some(format!("{} sets `set shell`", file.display()));
+    }
+    if SET_FALLBACK.is_match(&text) {
+        return Some(format!(
+            "{} sets `fallback`, so a recipe may come from a parent justfile",
+            file.display()
+        ));
+    }
+    let base = file.parent().unwrap_or_else(|| Path::new(""));
+    let mut subfiles = Vec::new();
+    for line in text.lines() {
+        match subfile(base, line) {
+            Ok(found) => subfiles.extend(found),
+            Err(what) => {
+                return Some(format!(
+                    "{} has {what} tokf cannot follow: `{}`",
+                    file.display(),
+                    line.trim()
+                ));
+            }
+        }
+    }
+    subfiles.iter().find_map(|sub| scan(sub, depth + 1, seen))
 }
 
-/// True when the dumped justfile, or any module beneath it, sets a shell.
+/// The file a top-level `import` or `mod` line pulls in, if it exists.
 ///
-/// Every module counts, because `just mod::recipe` runs under that module's
-/// settings and the command line does not reliably say which recipe runs.
-fn dump_sets_shell(json: &Value) -> bool {
-    let settings = &json["settings"];
-    let own = !settings["shell"].is_null()
-        || (cfg!(windows)
-            && (!settings["windows_shell"].is_null()
-                || settings["windows_powershell"].as_bool() == Some(true)));
-    own || json["modules"]
-        .as_object()
-        .is_some_and(|modules| modules.values().any(dump_sets_shell))
+/// `Err` names the kind of statement when it cannot be followed: a form the
+/// patterns do not cover, or a `~` path only just can expand.
+fn subfile(base: &Path, line: &str) -> Result<Option<PathBuf>, &'static str> {
+    let is = |kw: &str| {
+        line.strip_prefix(kw)
+            .is_some_and(|rest| rest.starts_with(['?', ' ', '\t']))
+    };
+    if is("import") {
+        let caps = IMPORT.captures(line).ok_or("an import")?;
+        let path = caps
+            .get(1)
+            .or_else(|| caps.get(2))
+            .map_or("", |m| m.as_str());
+        if path.starts_with('~') {
+            return Err("an import");
+        }
+        return Ok(Some(base.join(path)).filter(|p| p.exists()));
+    }
+    if is("mod") {
+        let caps = MOD.captures(line).ok_or("a module")?;
+        if let Some(path) = caps.get(2).or_else(|| caps.get(3)).map(|m| m.as_str()) {
+            if path.starts_with('~') {
+                return Err("a module");
+            }
+            let target = base.join(path);
+            return Ok(if target.is_dir() {
+                module_file_in(&target)
+            } else {
+                Some(target).filter(|p| p.exists())
+            });
+        }
+        let name = &caps[1];
+        let file = base.join(format!("{name}.just"));
+        return Ok(if file.is_file() {
+            Some(file)
+        } else {
+            module_file_in(&base.join(name))
+        });
+    }
+    Ok(None)
+}
+
+/// The module source in a module directory: `mod.just`, else a justfile.
+fn module_file_in(dir: &Path) -> Option<PathBuf> {
+    let mod_just = dir.join("mod.just");
+    if mod_just.is_file() {
+        Some(mod_just)
+    } else {
+        justfile_in(dir)
+    }
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
-mod tests {
-    use std::fs;
-
-    use serde_json::json;
-    use tempfile::TempDir;
-
-    use super::*;
-
-    fn args(s: &str) -> Vec<String> {
-        s.split_whitespace().map(str::to_string).collect()
-    }
-
-    /// `just` cannot be on the `PATH` under this name, so any test that
-    /// reaches the dump fails it — and must land on "leave alone".
-    const NO_JUST: &str = "tokf-test-no-such-just";
-
-    #[test]
-    fn no_justfile_is_default() {
-        let d = TempDir::new().unwrap();
-        assert_eq!(own_shell(d.path(), NO_JUST, &args("test")), None);
-    }
-
-    #[test]
-    fn justfile_without_shell_is_default() {
-        let d = TempDir::new().unwrap();
-        fs::write(d.path().join("justfile"), "test:\n    cargo test\n").unwrap();
-        assert_eq!(own_shell(d.path(), NO_JUST, &args("test")), None);
-    }
-
-    #[test]
-    fn set_shell_is_detected_without_just() {
-        let d = TempDir::new().unwrap();
-        fs::write(
-            d.path().join("justfile"),
-            "set shell := [\"bash\", \"-euo\", \"pipefail\", \"-c\"]\n\ntest:\n    false | true\n",
-        )
-        .unwrap();
-        assert!(own_shell(d.path(), NO_JUST, &args("test")).is_some());
-    }
-
-    #[test]
-    fn justfile_is_found_in_a_parent_and_in_any_case() {
-        let d = TempDir::new().unwrap();
-        let nested = d.path().join("a").join("b");
-        fs::create_dir_all(&nested).unwrap();
-        fs::write(
-            d.path().join("Justfile"),
-            "set shell := [\"bash\", \"-c\"]\n",
-        )
-        .unwrap();
-        assert!(own_shell(&nested, NO_JUST, &[]).is_some());
-    }
-
-    #[test]
-    fn dot_justfile_is_found() {
-        let d = TempDir::new().unwrap();
-        fs::write(
-            d.path().join(".justfile"),
-            "set shell := [\"bash\", \"-c\"]\n",
-        )
-        .unwrap();
-        assert!(own_shell(d.path(), NO_JUST, &[]).is_some());
-    }
-
-    #[test]
-    fn explicit_justfile_option_is_used() {
-        let d = TempDir::new().unwrap();
-        fs::write(d.path().join("justfile"), "test:\n    true\n").unwrap();
-        fs::write(
-            d.path().join("ci.just"),
-            "set shell := [\"bash\", \"-c\"]\n",
-        )
-        .unwrap();
-        assert!(own_shell(d.path(), NO_JUST, &args("-f ci.just test")).is_some());
-        assert!(own_shell(d.path(), NO_JUST, &args("--justfile=ci.just")).is_some());
-        assert_eq!(own_shell(d.path(), NO_JUST, &args("test")), None);
-    }
-
-    #[test]
-    fn imports_without_a_usable_just_leave_the_command_alone() {
-        let d = TempDir::new().unwrap();
-        fs::write(d.path().join("justfile"), "import 'common.just'\n").unwrap();
-        fs::write(
-            d.path().join("common.just"),
-            "set shell := [\"bash\", \"-c\"]\n",
-        )
-        .unwrap();
-        assert!(own_shell(d.path(), NO_JUST, &[]).is_some());
-    }
-
-    #[test]
-    fn indented_lines_are_recipe_bodies() {
-        assert!(!text_sets_shell("r:\n    set shell foo\n"));
-        assert!(!SUBFILE.is_match("r:\n    import os\n"));
-        assert!(SUBFILE.is_match("mod? tools\n"));
-        assert!(SUBFILE.is_match("import? 'x.just'\n"));
-        assert!(!SUBFILE.is_match("modules := 'x'\n"));
-    }
-
-    #[test]
-    fn dump_shapes() {
-        assert!(!dump_sets_shell(
-            &json!({"settings": {"shell": null}, "modules": {}})
-        ));
-        assert!(dump_sets_shell(
-            &json!({"settings": {"shell": {"command": "bash", "arguments": ["-c"]}}})
-        ));
-        // A shell set only in a nested module still counts.
-        assert!(dump_sets_shell(&json!({
-            "settings": {"shell": null},
-            "modules": {"a": {"settings": {"shell": null}, "modules": {
-                "b": {"settings": {"shell": {"command": "zsh", "arguments": ["-c"]}}}
-            }}}
-        })));
-    }
-
-    #[test]
-    fn windows_settings_count_only_on_windows() {
-        let json = json!({"settings": {"shell": null, "windows_shell": {"command": "pwsh"}}});
-        assert_eq!(dump_sets_shell(&json), cfg!(windows));
-        assert_eq!(
-            text_sets_shell("set windows-powershell := true\n"),
-            cfg!(windows)
-        );
-    }
-}
+#[path = "just_tests.rs"]
+mod tests;

@@ -239,7 +239,7 @@ fn rewrite_segment(segment: &str, sep: &str, rules: &SegmentRules<'_>, verbose: 
         );
     }
 
-    if let Some(wrapped) = apply_wrapper(rules, cmd) {
+    if let Some(wrapped) = project_shell::apply_wrapper(rules, cmd) {
         return wrapper_rewrite(&env_prefix, &wrapped, verbose);
     }
 
@@ -258,16 +258,6 @@ fn rewrite_segment(segment: &str, sep: &str, rules: &SegmentRules<'_>, verbose: 
 /// segment for no gain on any realistic command.
 fn handles_pipe_status(command: &str) -> bool {
     command.contains("pipefail") || command.contains("PIPESTATUS")
-}
-
-/// Apply the built-in `make`/`just` wrapper to `cmd`, unless the project
-/// sets its own shell — which the wrapper would replace, not wrap (#476).
-///
-/// A withheld wrapper falls through to ordinary filter matching, so a filter
-/// written for the runner's whole output still applies.
-pub(super) fn apply_wrapper(rules: &SegmentRules<'_>, cmd: &str) -> Option<String> {
-    let wrapped = apply_rules(rules.wrapper, cmd)?;
-    (!rules.shell_guard.keeps_own_shell(cmd)).then_some(wrapped)
 }
 
 /// Emit a wrapper rewrite (`make SHELL=tokf …`), with its verbose note.
@@ -372,8 +362,8 @@ pub(crate) fn rewrite_with_config_and_options(
     }
 
     let git_guard = worktree::GitGuard::new(ctx.rt, user_config, options, verbose);
-    let shell_guard = project_shell::ShellGuard::new(ctx.rt, verbose);
     let segments = split_compound(command);
+    let shell_guard = project_shell::ShellGuard::new(ctx.rt, &segments, verbose);
 
     // A single-segment command is its own segment, so the guard settles it
     // here — ahead of the user `[[rewrite]]` rules below.

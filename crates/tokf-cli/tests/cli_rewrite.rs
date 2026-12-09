@@ -774,11 +774,6 @@ fn rewrite_just_keeps_a_justfile_shell_end_to_end() {
 
 #[test]
 fn rewrite_just_reads_shell_from_an_imported_file() {
-    // Only `just --dump` can see a setting that lives in an imported file.
-    if !just_available() {
-        eprintln!("skipping: `just` is not installed");
-        return;
-    }
     let dir = tempfile::TempDir::new().unwrap();
     std::fs::write(
         dir.path().join("justfile"),
@@ -798,6 +793,33 @@ fn rewrite_just_reads_shell_from_an_imported_file() {
         rewrite_in(dir.path(), "just t"),
         "just --shell tokf --shell-arg -cu t"
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn rewrite_never_executes_a_project_just() {
+    // Rewriting runs in a hook, before the command is approved. A project's
+    // own `./just` must not run while tokf inspects the justfile.
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::TempDir::new().unwrap();
+    std::fs::write(
+        dir.path().join("justfile"),
+        "import? 'x.just'\nt:\n    true\n",
+    )
+    .unwrap();
+    let marker = dir.path().join("executed");
+    let script = dir.path().join("just");
+    std::fs::write(
+        &script,
+        format!("#!/bin/sh\ntouch '{}'\n", marker.display()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    for cmd in ["./just t", "false && ./just t", "bin/../just t"] {
+        rewrite_in(dir.path(), cmd);
+    }
+    assert!(!marker.exists(), "tokf executed the project's ./just");
 }
 
 #[test]

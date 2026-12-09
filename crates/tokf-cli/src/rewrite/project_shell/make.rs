@@ -5,11 +5,10 @@
 //! `.SHELLFLAGS` is lost along with it. Either assignment means the project
 //! chose how its recipe lines run.
 //!
-//! This reads the makefile text rather than asking make (`make -p` would
-//! evaluate `$(shell …)` and could remake makefiles — running project code
-//! on the hook path). Includes are followed when their path is literal; one
-//! built from variables cannot be resolved without evaluating the makefile,
-//! and is not followed.
+//! This reads the makefile text rather than asking make: `make -p` would
+//! evaluate `$(shell …)` and could remake makefiles, running project code
+//! from the hook. Anything only make could resolve — an include built from
+//! variables, a combined `-sC dir` — withholds the wrapper.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -17,18 +16,26 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use super::option_value;
+use super::{MAX_DEPTH, Opt, Verdict, option_value, read_project_file, unresolved};
 
 /// The names GNU make tries, in order, when no `-f` is given.
 const DEFAULT_MAKEFILES: [&str; 3] = ["GNUmakefile", "makefile", "Makefile"];
 
-/// Bound on nested includes, so an include cycle cannot recurse forever
-/// even if path normalisation lets a revisit through.
-const MAX_INCLUDE_DEPTH: usize = 8;
+/// Directories GNU make searches for a relative include after `-I` ones.
+const SYSTEM_INCLUDE_DIRS: [&str; 3] = ["/usr/local/include", "/usr/gnu/include", "/usr/include"];
+
+/// Long options that name a directory or makefile. GNU make accepts any
+/// unambiguous prefix of these (`--dir=sub`), which is not followed.
+const PATH_LONG_OPTIONS: [&str; 4] = ["--directory", "--file", "--makefile", "--include-dir"];
 
 /// An assignment to `SHELL` or `.SHELLFLAGS`: global, `override`/`export`ed,
 /// or target-specific (`lint: SHELL := bash`). The leading class keeps
 /// `MYSHELL =` and `$(SHELL)` references from matching.
+///
+/// Tab-led lines are scanned too: make reads them as makefile syntax outside
+/// a rule (an `ifeq` body indented with a tab). A tab-led recipe line such
+/// as `$(MAKE) SHELL=$(SHELL)` also matches — a false positive that only
+/// costs filtering, the safe direction.
 static SHELL_ASSIGNMENT: LazyLock<Regex> = LazyLock::new(|| {
     #[allow(clippy::unwrap_used)] // a literal pattern, covered by the tests below
     Regex::new(r"(?:^|[\s:;])(?:SHELL|\.SHELLFLAGS)\s*(?::{1,3}=|[?+!]?=)").unwrap()
@@ -40,215 +47,198 @@ static INCLUDE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^\s*(?:-include|sinclude|include)\s+(.+)$").unwrap()
 });
 
-/// Why the wrapper must not apply, or `None` when the makefile leaves make's
-/// default shell alone.
-pub(super) fn own_shell(cwd: &Path, args: &[String]) -> Option<String> {
-    let (dir, files) = makefiles(cwd, args);
-    let mut seen = HashSet::new();
-    files
-        .iter()
-        .find_map(|file| scan(&dir, file, 0, &mut seen))
-        .map(|file| format!("{} sets SHELL or .SHELLFLAGS", file.display()))
+/// Where make runs and what it reads, as far as the command line says.
+#[derive(Default)]
+struct Invocation {
+    dir: PathBuf,
+    files: Vec<PathBuf>,
+    include_dirs: Vec<PathBuf>,
 }
 
-/// The directory make runs in and the makefiles it reads, from `-C` and `-f`.
+/// Why the wrapper must not apply, or `None` when the makefile leaves make's
+/// default shell alone.
+pub(super) fn own_shell(cwd: &Path, args: &[String]) -> Verdict {
+    let inv = match invocation(cwd, args) {
+        Ok(inv) => inv,
+        Err(reason) => return Some(reason),
+    };
+    let mut seen = HashSet::new();
+    inv.files
+        .iter()
+        .find_map(|file| scan(&inv, file, 0, &mut seen))
+}
+
+/// Read `-C`, `-f` and `-I` from the command line.
 ///
-/// `-C` is cumulative and applied before makefiles are read, so `-f` paths
-/// resolve against the final directory, as GNU make does.
-fn makefiles(cwd: &Path, args: &[String]) -> (PathBuf, Vec<PathBuf>) {
-    let mut dir = cwd.to_path_buf();
-    let mut named = Vec::new();
+/// `-C` is cumulative and applied before makefiles are read, so `-f` and
+/// `-I` paths resolve against the final directory, as GNU make does.
+fn invocation(cwd: &Path, args: &[String]) -> Result<Invocation, String> {
+    let mut inv = Invocation {
+        dir: cwd.to_path_buf(),
+        ..Invocation::default()
+    };
+    let (mut files, mut includes) = (Vec::new(), Vec::new());
     let mut i = 0;
-    while i < args.len() {
-        if let Some(d) = option_value(args, &mut i, "-C", &["--directory"]) {
-            dir = dir.join(d);
-        } else if let Some(f) = option_value(args, &mut i, "-f", &["--file", "--makefile"]) {
-            named.push(f);
+    while i < args.len() && args[i] != "--" {
+        let found = [
+            ("-C", &["--directory"][..]),
+            ("-f", &["--file", "--makefile"][..]),
+            ("-I", &["--include-dir"][..]),
+        ]
+        .iter()
+        .find_map(
+            |(short, long)| match option_value(args, &mut i, short, long) {
+                Opt::No => None,
+                opt => Some((*short, opt)),
+            },
+        );
+        match found {
+            Some((_, Opt::Missing)) => return Err("an option is missing its value".to_string()),
+            Some((short, Opt::Value(v))) => {
+                if let Some(reason) = unresolved(&v) {
+                    return Err(reason);
+                }
+                match short {
+                    "-C" => inv.dir = inv.dir.join(v),
+                    "-f" => files.push(v),
+                    _ => includes.push(v),
+                }
+            }
+            _ => check_unfollowed(&args[i])?,
         }
         i += 1;
     }
-    let files = if named.is_empty() {
-        DEFAULT_MAKEFILES
-            .iter()
-            .map(|name| dir.join(name))
-            .find(|p| p.is_file())
-            .into_iter()
-            .collect()
+    inv.files = if files.is_empty() {
+        default_makefile(&inv.dir).into_iter().collect()
     } else {
-        named.iter().map(|f| dir.join(f)).collect()
+        files.iter().map(|f| inv.dir.join(f)).collect()
     };
-    (dir, files)
+    inv.include_dirs = includes.iter().map(|d| inv.dir.join(d)).collect();
+    Ok(inv)
 }
 
-/// The first file, `file` or one it includes, that assigns the shell.
+/// Reject option spellings that may name a directory or makefile but are not
+/// parsed: `-C`/`-f`/`-I` inside a cluster (`-sC sub`) and abbreviated long
+/// options (`--dir=sub`). A cluster that merely contains those letters in a
+/// value (`-ofile.c`) is also rejected — a false positive costing filtering.
+fn check_unfollowed(arg: &str) -> Result<(), String> {
+    let unfollowed = arg.strip_prefix("--").map_or_else(
+        || arg.strip_prefix('-').is_some_and(cluster_selects_path),
+        abbreviates_path_option,
+    );
+    if unfollowed {
+        Err(format!(
+            "`{arg}` may select a directory or makefile tokf does not follow"
+        ))
+    } else {
+        Ok(())
+    }
+}
+
+/// True for a short-option cluster with `-C`, `-f` or `-I` after its first
+/// letter (`sC`, `kf`). A lone letter, or one leading the cluster, is the
+/// option itself and is parsed by [`option_value`].
+fn cluster_selects_path(cluster: &str) -> bool {
+    cluster.len() > 1 && cluster[1..].contains(['C', 'f', 'I'])
+}
+
+/// True for a long option (without its `--`) that abbreviates, but does not
+/// spell out, one that names a directory or makefile: `dir=sub`, `fi`.
+fn abbreviates_path_option(long: &str) -> bool {
+    let name = format!("--{}", long.split('=').next().unwrap_or_default());
+    name.len() > 2
+        && PATH_LONG_OPTIONS
+            .iter()
+            .any(|full| *full != name && full.starts_with(&name))
+}
+
+/// The makefile make reads by default, matched by exact name so the reason
+/// reports the file as it is spelled on disk.
+fn default_makefile(dir: &Path) -> Option<PathBuf> {
+    let names: HashSet<String> = std::fs::read_dir(dir)
+        .ok()?
+        .filter_map(Result::ok)
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    DEFAULT_MAKEFILES
+        .iter()
+        .find(|name| names.contains(**name))
+        .map(|name| dir.join(name))
+}
+
+/// Why `file`, or one it includes, means the wrapper must be withheld.
 ///
-/// A file that cannot be read is skipped: make would fail on a missing
-/// makefile itself, and `-include` exists precisely to tolerate absence.
-fn scan(dir: &Path, file: &Path, depth: usize, seen: &mut HashSet<PathBuf>) -> Option<PathBuf> {
-    if depth > MAX_INCLUDE_DEPTH || !seen.insert(file.to_path_buf()) {
+/// A file that does not exist is skipped: make fails on a missing makefile
+/// by itself, and `-include` exists precisely to tolerate absence.
+fn scan(inv: &Invocation, file: &Path, depth: usize, seen: &mut HashSet<PathBuf>) -> Verdict {
+    if depth > MAX_DEPTH {
+        return Some(format!(
+            "{} nests includes too deeply to follow",
+            file.display()
+        ));
+    }
+    if !seen.insert(file.to_path_buf()) {
         return None;
     }
-    let text = std::fs::read_to_string(file).ok()?;
+    let text = match read_project_file(file) {
+        Err(reason) => return Some(reason),
+        Ok(None) => return None,
+        Ok(Some(text)) => text,
+    };
     let mut includes = Vec::new();
-    for line in directive_lines(&text) {
-        if SHELL_ASSIGNMENT.is_match(line) {
-            return Some(file.to_path_buf());
+    for line in logical_lines(&text) {
+        let code = line.split('#').next().unwrap_or_default();
+        if SHELL_ASSIGNMENT.is_match(code) {
+            return Some(format!("{} sets SHELL or .SHELLFLAGS", file.display()));
         }
-        if let Some(caps) = INCLUDE.captures(line) {
-            includes.extend(literal_paths(&caps[1]).map(|p| dir.join(p)));
+        let Some(caps) = INCLUDE.captures(code) else {
+            continue;
+        };
+        for target in caps[1].split_whitespace() {
+            if target.contains(['$', '*', '?', '[']) {
+                return Some(format!(
+                    "{} includes `{target}`, which only make can resolve",
+                    file.display()
+                ));
+            }
+            includes.extend(resolve_include(inv, target));
         }
     }
     includes
         .iter()
-        .find_map(|inc| scan(dir, inc, depth + 1, seen))
+        .find_map(|inc| scan(inv, inc, depth + 1, seen))
 }
 
-/// The makefile's non-recipe lines with comments removed.
-///
-/// Recipe lines start with a tab and are shell, not make — `\tSHELL=x ./run`
-/// there assigns nothing in make.
-fn directive_lines(text: &str) -> impl Iterator<Item = &str> {
-    text.lines()
-        .filter(|line| !line.starts_with('\t'))
-        .map(|line| line.split('#').next().unwrap_or_default())
+/// Where make would find a literal include: the make directory, then `-I`
+/// directories, then the system include directories.
+fn resolve_include(inv: &Invocation, target: &str) -> Option<PathBuf> {
+    std::iter::once(inv.dir.clone())
+        .chain(inv.include_dirs.iter().cloned())
+        .chain(SYSTEM_INCLUDE_DIRS.iter().map(PathBuf::from))
+        .map(|dir| dir.join(target))
+        .find(|p| p.exists())
 }
 
-/// The include targets that name a file outright: anything with a variable
-/// reference or a glob would need make to evaluate it.
-fn literal_paths(targets: &str) -> impl Iterator<Item = &str> {
-    targets
-        .split_whitespace()
-        .filter(|t| !t.contains(['$', '*', '?', '[']))
+/// The makefile's logical lines: make joins a line ending in a backslash
+/// with the next before reading any directive.
+fn logical_lines(text: &str) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut current = String::new();
+    for line in text.lines() {
+        if let Some(head) = line.strip_suffix('\\') {
+            current.push_str(head);
+            current.push(' ');
+        } else {
+            current.push_str(line);
+            lines.push(std::mem::take(&mut current));
+        }
+    }
+    if !current.is_empty() {
+        lines.push(current);
+    }
+    lines
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
-mod tests {
-    use std::fs;
-
-    use tempfile::TempDir;
-
-    use super::*;
-
-    fn args(s: &str) -> Vec<String> {
-        s.split_whitespace().map(str::to_string).collect()
-    }
-
-    fn check(dir: &Path, cmd_args: &str) -> bool {
-        own_shell(dir, &args(cmd_args)).is_some()
-    }
-
-    #[test]
-    fn assignment_shapes() {
-        for line in [
-            "SHELL := bash",
-            "SHELL=/bin/bash",
-            "SHELL ?= bash",
-            "SHELL ::= bash",
-            "SHELL :::= bash",
-            "SHELL != which bash",
-            ".SHELLFLAGS := -euo pipefail -c",
-            ".SHELLFLAGS += -e",
-            "override SHELL := bash",
-            "export SHELL = bash",
-            "lint: SHELL := bash",
-            "lint:SHELL:=bash",
-        ] {
-            assert!(SHELL_ASSIGNMENT.is_match(line), "{line}");
-        }
-        for line in [
-            "MYSHELL := zsh",
-            "SHELLCHECK := shellcheck",
-            "run: ; $(SHELL) script.sh",
-            "export SHELL",
-            "FOO := $(SHELL)",
-        ] {
-            assert!(!SHELL_ASSIGNMENT.is_match(line), "{line}");
-        }
-    }
-
-    #[test]
-    fn makefile_without_shell_is_default() {
-        let d = TempDir::new().unwrap();
-        fs::write(d.path().join("Makefile"), "check:\n\tcargo test\n").unwrap();
-        assert!(!check(d.path(), "check"));
-    }
-
-    #[test]
-    fn no_makefile_is_default() {
-        let d = TempDir::new().unwrap();
-        assert!(!check(d.path(), "check"));
-    }
-
-    #[test]
-    fn shell_assignment_is_detected() {
-        let d = TempDir::new().unwrap();
-        fs::write(d.path().join("Makefile"), "SHELL := bash\ncheck:\n\ttrue\n").unwrap();
-        assert!(check(d.path(), "check"));
-    }
-
-    #[test]
-    fn shellflags_alone_is_detected() {
-        let d = TempDir::new().unwrap();
-        fs::write(d.path().join("makefile"), ".SHELLFLAGS := -ec\n").unwrap();
-        assert!(check(d.path(), ""));
-    }
-
-    #[test]
-    fn commented_and_recipe_assignments_are_ignored() {
-        let d = TempDir::new().unwrap();
-        fs::write(
-            d.path().join("Makefile"),
-            "# SHELL := bash\nrun:\n\tSHELL=zsh ./x\n",
-        )
-        .unwrap();
-        assert!(!check(d.path(), "run"));
-    }
-
-    #[test]
-    fn gnumakefile_takes_precedence() {
-        let d = TempDir::new().unwrap();
-        fs::write(d.path().join("GNUmakefile"), "all:\n\ttrue\n").unwrap();
-        fs::write(d.path().join("Makefile"), "SHELL := bash\n").unwrap();
-        assert!(!check(d.path(), ""));
-    }
-
-    #[test]
-    fn directory_and_file_options_are_followed() {
-        let d = TempDir::new().unwrap();
-        let sub = d.path().join("sub");
-        fs::create_dir_all(&sub).unwrap();
-        fs::write(sub.join("Makefile"), "SHELL := bash\n").unwrap();
-        fs::write(sub.join("build.mk"), "all:\n\ttrue\n").unwrap();
-        assert!(check(d.path(), "-C sub check"));
-        assert!(check(d.path(), "--directory=sub"));
-        assert!(!check(d.path(), "-C sub -f build.mk"));
-        assert!(check(d.path(), "-f sub/Makefile"));
-    }
-
-    #[test]
-    fn literal_includes_are_followed() {
-        let d = TempDir::new().unwrap();
-        fs::create_dir_all(d.path().join("mk")).unwrap();
-        fs::write(d.path().join("Makefile"), "include mk/common.mk\nall:\n").unwrap();
-        fs::write(d.path().join("mk/common.mk"), "-include mk/shell.mk\n").unwrap();
-        fs::write(d.path().join("mk/shell.mk"), "SHELL := bash\n").unwrap();
-        assert!(check(d.path(), ""));
-    }
-
-    #[test]
-    fn include_cycles_terminate() {
-        let d = TempDir::new().unwrap();
-        fs::write(d.path().join("Makefile"), "include a.mk\n").unwrap();
-        fs::write(d.path().join("a.mk"), "include Makefile\n").unwrap();
-        assert!(!check(d.path(), ""));
-    }
-
-    #[test]
-    fn variable_and_glob_includes_are_not_followed() {
-        assert_eq!(
-            literal_paths("a.mk $(DIR)/b.mk *.mk c?.mk d.mk").collect::<Vec<_>>(),
-            vec!["a.mk", "d.mk"]
-        );
-    }
-}
+#[path = "make_tests.rs"]
+mod tests;

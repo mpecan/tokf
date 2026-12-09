@@ -171,3 +171,44 @@ fn user_rewrite_rules_are_not_guarded() {
     );
     assert_eq!(got, "just --shell tokf --shell-arg -cu pipe");
 }
+
+#[test]
+fn a_cd_earlier_in_the_command_withholds() {
+    // `make` runs in `sub`, not the directory the guard can see.
+    let p = TempDir::new().unwrap();
+    let sub = p.path().join("sub");
+    fs::create_dir_all(&sub).unwrap();
+    fs::write(
+        sub.join("Makefile"),
+        "SHELL := bash\npipe:\n\tfalse | true\n",
+    )
+    .unwrap();
+    for cmd in ["cd sub && make pipe", "pushd sub; make pipe"] {
+        assert_eq!(rewrite_at(cmd, p.path()), cmd, "{cmd}");
+    }
+}
+
+#[test]
+fn a_cd_keeps_other_segments_filtering() {
+    let p = TempDir::new().unwrap();
+    assert_eq!(
+        rewrite_at("cd sub && make check && cargo test", p.path()),
+        "cd sub && make check && tokf run cargo test"
+    );
+}
+
+#[test]
+fn malformed_runner_options_do_not_crash_the_rewrite() {
+    let p = project("Makefile", "all:\n\ttrue\n");
+    for cmd in ["make -C", "make --directory", "make check -C", "just -f"] {
+        assert_eq!(rewrite_at(cmd, p.path()), cmd, "{cmd}");
+    }
+}
+
+#[test]
+fn shell_expanded_paths_withhold() {
+    let p = project("Makefile", "all:\n\ttrue\n");
+    for cmd in [r#"make -C "$DIR" all"#, r#"just -f "$JF" test"#] {
+        assert_eq!(rewrite_at(cmd, p.path()), cmd, "{cmd}");
+    }
+}

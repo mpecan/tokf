@@ -14,62 +14,75 @@
 //! anyway, so the wrapper changes nothing about what a recipe line means and
 //! keeps filtering it.
 //!
-//! Ambiguity resolves toward leaving the command alone: a wrong "no" changes
-//! what the project's recipes mean, a wrong "yes" only costs filtering.
+//! **The guard fails closed.** A wrong "default shell" changes what the
+//! project's recipes mean; a wrong "own shell" only costs filtering. So
+//! anything it cannot resolve for certain — a `$VAR` path, an include built
+//! from variables, an earlier `cd`, an unreadable file — withholds the
+//! wrapper. Only a project file that was read in full and sets no shell lets
+//! it through.
+//!
+//! **It never executes anything.** Rewriting runs in a pre-execution hook,
+//! before the user has approved the command, so the guard only reads files.
 
 mod just;
 mod make;
 
 use std::path::Path;
 
-use super::bash_ast::ParsedCommand;
+use super::SegmentRules;
+use super::bash_ast::{ParsedCommand, first_command_basename};
+use super::rules::apply_rules;
 use crate::runtime::Runtime;
+
+/// Largest project file the guard will read. Real makefiles and justfiles are
+/// far smaller; the cap keeps a pathological include (a huge generated file)
+/// from stalling the hook. A larger file withholds the wrapper.
+const MAX_FILE_BYTES: u64 = 4 * 1024 * 1024;
+
+/// Bound on nested includes/imports, so a cycle the `seen` set misses cannot
+/// recurse forever. Exceeding it withholds the wrapper.
+const MAX_DEPTH: usize = 8;
+
+/// Why the wrapper must be withheld; `None` means the project uses the
+/// runner's default shell and the wrapper is safe.
+type Verdict = Option<String>;
+
+/// Apply the built-in `make`/`just` wrapper to `cmd`, unless the project
+/// sets its own shell — which the wrapper would replace, not wrap (#476).
+///
+/// A withheld wrapper falls through to ordinary filter matching, so a filter
+/// written for the runner's whole output still applies.
+pub(super) fn apply_wrapper(rules: &SegmentRules<'_>, cmd: &str) -> Option<String> {
+    let wrapped = apply_rules(rules.wrapper, cmd)?;
+    (!rules.shell_guard.keeps_own_shell(cmd)).then_some(wrapped)
+}
 
 /// Decides whether a `make`/`just` invocation must keep the project's shell.
 ///
-/// Holds no state beyond the working directory: the check only runs for a
-/// segment a wrapper rule already claimed, so commands that are not `make` or
-/// `just` never reach it, and a `make -C a && make -C b` compound needs each
-/// segment judged on its own arguments anyway.
+/// Only consulted for a segment a wrapper rule already claimed, so commands
+/// that are not `make` or `just` never reach it.
 pub struct ShellGuard<'a> {
     /// Directory the command runs in, or `None` when it is unknown.
     cwd: Option<&'a Path>,
+    /// True when some segment of the command line changes directory, so the
+    /// directory a later `make`/`just` runs in is not `cwd`.
+    dir_changed: bool,
     verbose: bool,
 }
 
 impl<'a> ShellGuard<'a> {
-    pub fn new(rt: &'a Runtime, verbose: bool) -> Self {
+    pub fn new(rt: &'a Runtime, segments: &[(String, String)], verbose: bool) -> Self {
         Self {
             cwd: rt.cwd(),
+            dir_changed: segments.iter().any(|(seg, _)| changes_directory(seg)),
             verbose,
         }
     }
 
     /// True when `command` — a segment a wrapper rule matched, env prefix
-    /// already stripped — runs a task runner whose project sets its own
-    /// shell, so the wrapper must not be applied.
-    ///
-    /// With no known working directory there is no project to inspect, and
-    /// the wrapper applies as before.
+    /// already stripped — must run without the wrapper.
     pub fn keeps_own_shell(&self, command: &str) -> bool {
-        let Some(cwd) = self.cwd else {
-            return false;
-        };
-        // The wrapper regex matched, so this is a `make`/`just` command; if
-        // its words cannot be read, neither can its arguments, so do not
-        // guess at which makefile or justfile it would use.
-        let Some(words) = ParsedCommand::parse(command).and_then(|p| p.command_words()) else {
-            return true;
-        };
-        let Some((program, args)) = words.split_first() else {
-            return true;
-        };
-        let reason = match crate::config::extract_basename(program) {
-            "make" => make::own_shell(cwd, args),
-            "just" => just::own_shell(cwd, program, args),
-            _ => None,
-        };
-        let Some(reason) = reason else {
+        let Some(reason) = self.verdict(command) else {
             return false;
         };
         if self.verbose {
@@ -80,34 +93,106 @@ impl<'a> ShellGuard<'a> {
         }
         true
     }
+
+    fn verdict(&self, command: &str) -> Verdict {
+        let Some(cwd) = self.cwd else {
+            return Some("the working directory is unknown".to_string());
+        };
+        // Splitting is per segment, but `cd sub && make` runs make in `sub`.
+        // Rather than model `cd` (relative paths, `-`, `$VAR`, `pushd`
+        // stacks), withhold: the command still runs, just unfiltered.
+        if self.dir_changed {
+            return Some("the command changes directory before running it".to_string());
+        }
+        let Some(words) = ParsedCommand::parse(command).and_then(|p| p.command_words()) else {
+            return Some("the command could not be parsed".to_string());
+        };
+        let Some((program, args)) = words.split_first() else {
+            return Some("the command could not be parsed".to_string());
+        };
+        match crate::config::extract_basename(program) {
+            "make" => make::own_shell(cwd, args),
+            "just" => just::own_shell(cwd, args),
+            _ => None,
+        }
+    }
 }
 
-/// The value of an option given as `--long=value`, `--long value`,
-/// `-svalue` or `-s value`, advancing `i` past a separate value.
-///
-/// Shared by the make and just argument scans, which only need the handful
-/// of options that select a makefile, justfile or directory.
-fn option_value(args: &[String], i: &mut usize, short: &str, long: &[&str]) -> Option<String> {
-    let arg = &args[*i];
+/// True when a segment runs a builtin that changes the working directory.
+fn changes_directory(segment: &str) -> bool {
+    first_command_basename(segment.trim())
+        .is_some_and(|name| matches!(name.as_str(), "cd" | "pushd" | "popd"))
+}
+
+/// The outcome of looking for an option's value at `args[*i]`.
+#[derive(Debug, PartialEq, Eq)]
+enum Opt {
+    /// `args[*i]` is not this option.
+    No,
+    /// The option, with its value. `*i` is left on the value's argument.
+    Value(String),
+    /// The option with no value after it: the runner will reject the
+    /// command itself, so the guard need not decide anything.
+    Missing,
+}
+
+/// Match an option given as `--long=value`, `--long value`, `-svalue` or
+/// `-s value`, advancing `i` past a separate value.
+fn option_value(args: &[String], i: &mut usize, short: &str, long: &[&str]) -> Opt {
+    let Some(arg) = args.get(*i) else {
+        return Opt::No;
+    };
+    let separate = |i: &mut usize| {
+        *i += 1;
+        args.get(*i).map_or(Opt::Missing, |v| Opt::Value(v.clone()))
+    };
     for name in long {
         if arg == name {
-            *i += 1;
-            return args.get(*i).cloned();
+            return separate(i);
         }
         if let Some(value) = arg
             .strip_prefix(name)
             .and_then(|rest| rest.strip_prefix('='))
         {
-            return Some(value.to_string());
+            return Opt::Value(value.to_string());
         }
     }
     if arg == short {
-        *i += 1;
-        return args.get(*i).cloned();
+        return separate(i);
     }
-    arg.strip_prefix(short)
-        .filter(|rest| !rest.is_empty() && !arg.starts_with("--"))
-        .map(str::to_string)
+    match arg.strip_prefix(short) {
+        Some(rest) if !rest.is_empty() && !arg.starts_with("--") => Opt::Value(rest.to_string()),
+        _ => Opt::No,
+    }
+}
+
+/// Why `value`, a path from the command line, cannot be resolved without
+/// the shell: parameter or command expansion, or a `~` home directory.
+fn unresolved(value: &str) -> Verdict {
+    (value.contains(['$', '`']) || value.starts_with('~'))
+        .then(|| format!("`{value}` is expanded by the shell, so the file it names is not known"))
+}
+
+/// Read a project file for scanning, failing closed.
+///
+/// `Ok(None)` when it does not exist (the caller decides what absence
+/// means); `Err(reason)` when it exists but cannot be read in full — not a
+/// regular file, too large, or unreadable. Bytes are decoded lossily: the
+/// directives the guard looks for are ASCII, and a stray Latin-1 comment
+/// must not hide them.
+fn read_project_file(path: &Path) -> Result<Option<String>, String> {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return Ok(None);
+    };
+    if !meta.is_file() {
+        return Err(format!("{} is not a regular file", path.display()));
+    }
+    if meta.len() > MAX_FILE_BYTES {
+        return Err(format!("{} is too large to inspect", path.display()));
+    }
+    std::fs::read(path)
+        .map(|bytes| Some(String::from_utf8_lossy(&bytes).into_owned()))
+        .map_err(|e| format!("{} could not be read ({e})", path.display()))
 }
 
 #[cfg(test)]
@@ -123,21 +208,19 @@ mod tests {
     fn option_value_forms() {
         let long = &["--file", "--makefile"];
         for (cmd, want) in [
-            ("-f x.mk", Some("x.mk")),
-            ("-fx.mk", Some("x.mk")),
-            ("--file x.mk", Some("x.mk")),
-            ("--file=x.mk", Some("x.mk")),
-            ("--makefile=x.mk", Some("x.mk")),
-            ("--force", None),
-            ("check", None),
+            ("-f x.mk", Opt::Value("x.mk".into())),
+            ("-fx.mk", Opt::Value("x.mk".into())),
+            ("--file x.mk", Opt::Value("x.mk".into())),
+            ("--file=x.mk", Opt::Value("x.mk".into())),
+            ("--makefile=x.mk", Opt::Value("x.mk".into())),
+            ("-f", Opt::Missing),
+            ("--file", Opt::Missing),
+            ("--force", Opt::No),
+            ("check", Opt::No),
         ] {
             let args = words(cmd);
             let mut i = 0;
-            assert_eq!(
-                option_value(&args, &mut i, "-f", long).as_deref(),
-                want,
-                "{cmd}"
-            );
+            assert_eq!(option_value(&args, &mut i, "-f", long), want, "{cmd}");
         }
     }
 
@@ -150,9 +233,48 @@ mod tests {
     }
 
     #[test]
-    fn option_value_missing_value_is_none() {
-        let args = words("-f");
-        let mut i = 0;
-        assert_eq!(option_value(&args, &mut i, "-f", &["--file"]), None);
+    fn option_value_past_the_end_is_not_an_option() {
+        // Asking again after a missing value must not index out of bounds.
+        let args = words("-C");
+        let mut i = 1;
+        assert_eq!(option_value(&args, &mut i, "-f", &["--file"]), Opt::No);
+    }
+
+    #[test]
+    fn unresolved_paths() {
+        assert!(unresolved("$PROJECT").is_some());
+        assert!(unresolved("${DIR}/x").is_some());
+        assert!(unresolved("`pwd`").is_some());
+        assert!(unresolved("~/x").is_some());
+        assert!(unresolved("sub/dir").is_none());
+    }
+
+    #[test]
+    fn directory_changing_segments() {
+        assert!(changes_directory("cd sub"));
+        assert!(changes_directory(" pushd ../x"));
+        assert!(changes_directory("popd"));
+        assert!(!changes_directory("make check"));
+        assert!(!changes_directory("cdk deploy"));
+    }
+
+    #[test]
+    fn reading_a_directory_fails_closed() {
+        let d = tempfile::TempDir::new().unwrap();
+        assert!(read_project_file(d.path()).is_err());
+        assert_eq!(read_project_file(&d.path().join("absent")), Ok(None));
+    }
+
+    #[test]
+    fn non_utf8_is_read_lossily() {
+        let d = tempfile::TempDir::new().unwrap();
+        let p = d.path().join("Makefile");
+        std::fs::write(&p, b"# caf\xe9\nSHELL := bash\n").unwrap();
+        assert!(
+            read_project_file(&p)
+                .unwrap()
+                .unwrap()
+                .contains("SHELL := bash")
+        );
     }
 }
