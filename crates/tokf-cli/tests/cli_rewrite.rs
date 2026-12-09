@@ -715,3 +715,120 @@ fn rewrite_heredoc_commit_with_unmatched_parens_not_mangled() {
         "heredoc commit must not be wrapped with tokf run, got: {result}"
     );
 }
+
+// --- Project shell guard (#476) ---
+
+/// Rewrite `command` in `dir`, as the hook would for a project there.
+fn rewrite_in(dir: &std::path::Path, command: &str) -> String {
+    let output = tokf()
+        .args(["rewrite", command])
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    String::from_utf8_lossy(&output.stdout).trim().to_string()
+}
+
+fn just_available() -> bool {
+    std::process::Command::new("just")
+        .arg("--version")
+        .output()
+        .is_ok_and(|o| o.status.success())
+}
+
+#[test]
+fn rewrite_just_keeps_a_justfile_shell_end_to_end() {
+    // The issue's reproduction: under the old rewrite `false | true` passed,
+    // because `pipefail` (and bash itself) were replaced by `sh`.
+    if !just_available() {
+        eprintln!("skipping: `just` is not installed");
+        return;
+    }
+    let dir = tempfile::TempDir::new().unwrap();
+    std::fs::write(
+        dir.path().join("justfile"),
+        "set shell := [\"bash\", \"-euo\", \"pipefail\", \"-c\"]\n\n\
+         shell:\n    echo \"$0\"\n\n\
+         pipe:\n    false | true\n    echo reached\n",
+    )
+    .unwrap();
+
+    let run = |command: &str| {
+        std::process::Command::new("sh")
+            .args(["-c", command])
+            .current_dir(dir.path())
+            .output()
+            .unwrap()
+    };
+
+    let pipe = rewrite_in(dir.path(), "just pipe");
+    assert_eq!(pipe, "just pipe");
+    let out = run(&pipe);
+    assert!(!out.status.success(), "pipefail must still fail the recipe");
+    assert!(!String::from_utf8_lossy(&out.stdout).contains("reached"));
+
+    let shell = rewrite_in(dir.path(), "just shell");
+    let out = run(&shell);
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "bash");
+}
+
+#[test]
+fn rewrite_just_reads_shell_from_an_imported_file() {
+    let dir = tempfile::TempDir::new().unwrap();
+    std::fs::write(
+        dir.path().join("justfile"),
+        "import 'shell.just'\n\nt:\n    true\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("shell.just"),
+        "set shell := [\"bash\", \"-c\"]\n",
+    )
+    .unwrap();
+    assert_eq!(rewrite_in(dir.path(), "just t"), "just t");
+
+    // The same import without a shell setting keeps the wrapper.
+    std::fs::write(dir.path().join("shell.just"), "u:\n    true\n").unwrap();
+    assert_eq!(
+        rewrite_in(dir.path(), "just t"),
+        "just --shell tokf --shell-arg -cu t"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn rewrite_never_executes_a_project_just() {
+    // Rewriting runs in a hook, before the command is approved. A project's
+    // own `./just` must not run while tokf inspects the justfile.
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::TempDir::new().unwrap();
+    std::fs::write(
+        dir.path().join("justfile"),
+        "import? 'x.just'\nt:\n    true\n",
+    )
+    .unwrap();
+    let marker = dir.path().join("executed");
+    let script = dir.path().join("just");
+    std::fs::write(
+        &script,
+        format!("#!/bin/sh\ntouch '{}'\n", marker.display()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    for cmd in ["./just t", "false && ./just t", "bin/../just t"] {
+        rewrite_in(dir.path(), cmd);
+    }
+    assert!(!marker.exists(), "tokf executed the project's ./just");
+}
+
+#[test]
+fn rewrite_make_keeps_a_makefile_shell() {
+    let dir = tempfile::TempDir::new().unwrap();
+    std::fs::write(
+        dir.path().join("Makefile"),
+        "SHELL := bash\n.SHELLFLAGS := -euo pipefail -c\npipe:\n\tfalse | true\n",
+    )
+    .unwrap();
+    assert_eq!(rewrite_in(dir.path(), "make pipe"), "make pipe");
+}

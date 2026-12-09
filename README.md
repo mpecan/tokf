@@ -1832,6 +1832,51 @@ For `just`, the `--shell` flag is used instead:
 just test  →  just --shell tokf --shell-arg -cu test
 ```
 
+### Projects that set their own shell
+
+`SHELL=tokf` and `--shell tokf` **replace** the shell a project configured; they do not wrap it. tokf runs any recipe line it has no filter for with plain `sh -c`. So the wrappers are only applied when the project leaves the runner's default `sh` in place. If the project picks its own shell, the command is left exactly as typed:
+
+```just
+# justfile
+set shell := ["bash", "-euo", "pipefail", "-c"]
+```
+
+```sh
+$ tokf rewrite "just check"
+just check                      # not rewritten: the recipes keep bash and pipefail
+```
+
+Without this check, a recipe line like `cmd | tail` would lose `pipefail`, and a failing `cmd` would report success. A shell wrapper such as `["mise", "exec", "--", "bash", "-c"]` would be dropped too, and recipes would run on whatever toolchain is first on `PATH`.
+
+What counts as "sets its own shell":
+
+- **just**: a `set shell` in the justfile, or in any file it pulls in with `import` or `mod`. (On Windows, `set windows-shell` and `set windows-powershell` count too.) tokf finds the justfile the way just does: `-f`/`--justfile`, else the nearest `justfile` at or above the current directory, or above `sub/` for `just sub/recipe`. Options after the recipe name belong to the recipe, so in `just deploy -f prod.yaml` the `-f` is not read as `--justfile`.
+- **make**: an assignment to `SHELL` or `.SHELLFLAGS` (global, `override`, `export`, target-specific, a `define … endef` block, or inside an indented conditional) in the makefile make would read, or in a file it includes. tokf honours `-C`, `-f` and `-I`, joins backslash-continued lines, and follows `include` directives whose paths are literal.
+
+tokf only **reads** these files; it never runs `make`, `just` or anything else to inspect a project. Rewriting happens in a hook before the command is approved, so running project code there would be unsafe.
+
+**When in doubt, the command is left alone.** Changing the shell when tokf shouldn't breaks recipes; leaving it alone only means recipe lines aren't filtered. So the wrapper is also withheld when tokf can't tell for sure:
+
+- the command changes directory first (`cd sub && make check`, also behind `command` or `builtin`, or anywhere inside a `{ … }` group or `if`/loop body), since tokf can't know where `make` will run;
+- a path or argument comes from the shell or keeps quoting inside it (`make -C "$DIR"`, `make -C build-*`, `make $MAKE_ARGS all`, `just -f ~/x.just`, `just "$RECIPE"`, `make --file="build.mk"`), since it may expand to an option that picks another file. Variable assignments (`make test ARGS=$X`) and other options (`make -j$(nproc)`) are fine;
+- make reads its makefile from stdin (`make -f -`), or the command mentions `MAKEFILES`, whose extra makefiles tokf does not follow;
+- an include is built from variables, a glob or `~`, or escapes a space in its name (`include $(ROOT)/mk/*.mk`, `include ~/shell.mk`, `include shell\ config.mk`), or a required `include` doesn't exist yet: make must then generate it from a rule, so its contents are unknown. A missing optional include (`-include .depend`, `sinclude`) is skipped;
+- an option spelling tokf doesn't parse could pick another directory or file (`make -sC sub`, `make --dir=sub`, `just -qf other.just`), just is told to use the global justfile or another justfile name (`-g`, `--justfile-name`), or an option is missing its value;
+- a justfile uses `set fallback`, or an `import`/`mod` that tokf can't follow (a `~` path, a multi-line string);
+- a project file can't be read in full (not a regular file, over 4 MiB, unreadable), or the command can't be parsed.
+
+Known limits: tokf doesn't see makefile text passed with `make --eval`/`-E`, a `MAKEFILES` variable exported in the environment rather than named in the command, or a `SHELL` assigned under a computed variable name (`$(name) := bash`). In those cases the wrapper may still replace the shell; if that matters for your project, turn the wrapper off with a `[skip]` pattern (see [Overriding or disabling wrappers](#overriding-or-disabling-wrappers)).
+
+With no justfile or makefile at all, nothing is checked and the wrapper applies as usual. `tokf rewrite --verbose` prints the reason whenever a wrapper is skipped:
+
+```sh
+$ tokf rewrite --verbose "make -sC sub all"
+[tokf] wrapper rewrite skipped: `-sC` may select a directory or makefile tokf does not follow; leaving the command unrewritten so recipes keep the project's shell
+make -sC sub all
+```
+
+The other segments of a compound command still filter (`just check && cargo test` → `just check && tokf run cargo test`), and [pipeline capture](#pipeline-capture) still applies to `just check | tail -5`; only the shell override is withheld. To filter recipe lines anyway, add an explicit `[[rewrite]]` rule for the runner (see below). User rules are not subject to this check, but then the project's shell is replaced again.
+
 ### Exit code preservation
 
 Shell mode (`tokf -c '...'`) always propagates the **real exit code** — no masking, no "Error: Exit code N" prefix. This means `make` sees the actual exit code from each recipe line and stops on failure as expected.

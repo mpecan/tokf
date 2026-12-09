@@ -2,6 +2,7 @@ pub mod types;
 
 pub(crate) mod bash_ast;
 pub mod capture;
+pub(crate) mod project_shell;
 pub(crate) mod rules;
 pub(crate) mod transparent;
 pub(crate) mod user_config;
@@ -174,6 +175,9 @@ pub(super) struct SegmentRules<'a> {
     /// Leaves `git` segments unrewritten inside a linked worktree. Sits here
     /// beside the other whole-command facts consulted per segment.
     pub(super) git_guard: &'a worktree::GitGuard<'a>,
+    /// Withholds the `make`/`just` wrapper when the project sets its own
+    /// shell, which the wrapper would otherwise replace.
+    pub(super) shell_guard: &'a project_shell::ShellGuard<'a>,
 }
 
 /// Rewrite a single command segment, handling pipe stripping and env var
@@ -235,7 +239,7 @@ fn rewrite_segment(segment: &str, sep: &str, rules: &SegmentRules<'_>, verbose: 
         );
     }
 
-    if let Some(wrapped) = apply_rules(rules.wrapper, cmd) {
+    if let Some(wrapped) = project_shell::apply_wrapper(rules, cmd) {
         return wrapper_rewrite(&env_prefix, &wrapped, verbose);
     }
 
@@ -359,6 +363,7 @@ pub(crate) fn rewrite_with_config_and_options(
 
     let git_guard = worktree::GitGuard::new(ctx.rt, user_config, options, verbose);
     let segments = split_compound(command);
+    let shell_guard = project_shell::ShellGuard::new(ctx.rt, &segments, verbose);
 
     // A single-segment command is its own segment, so the guard settles it
     // here — ahead of the user `[[rewrite]]` rules below.
@@ -410,6 +415,7 @@ pub(crate) fn rewrite_with_config_and_options(
         pipefail_handled: pipe_cfg.capture && handles_pipe_status(command),
         log_parse_failures,
         git_guard: &git_guard,
+        shell_guard: &shell_guard,
     };
     if segments.len() == 1 {
         return rewrite_segment(command, "", &rules, verbose);
@@ -478,6 +484,8 @@ mod tests_env;
 mod tests_local_wrapper;
 #[cfg(test)]
 mod tests_pipe;
+#[cfg(test)]
+mod tests_project_shell;
 #[cfg(test)]
 mod tests_transparent;
 #[cfg(test)]
