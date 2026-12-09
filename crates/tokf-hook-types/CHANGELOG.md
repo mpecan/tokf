@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.55](https://github.com/mpecan/tokf/compare/tokf-hook-types-v0.2.54...tokf-hook-types-v0.2.55) (2026-12-09)
+
+
+### Miscellaneous
+
+* **tokf-hook-types:** Synchronize workspace versions
+
 ## [0.2.54](https://github.com/mpecan/tokf/compare/tokf-hook-types-v0.2.53...tokf-hook-types-v0.2.54) (2026-09-06)
 
 
