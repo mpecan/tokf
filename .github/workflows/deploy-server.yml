@@ -31,7 +31,7 @@ jobs:
           # follows has access to the workspace.
           persist-credentials: false
 
-      - uses: superfly/flyctl-actions/setup-flyctl@ed8efb33836e8b2096c7fd3ba1c8afe303ebbff1 # master
+      - uses: superfly/flyctl-actions/setup-flyctl@bbcd1a56a152a17ba6a0f72011ea586b7364cbaa # master
 
       - run: flyctl deploy --remote-only
         env:
