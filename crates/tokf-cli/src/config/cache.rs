@@ -153,9 +153,32 @@ fn write_manifest_bytes(path: &Path, data: &[u8]) -> anyhow::Result<()> {
         .context("create cache tmp")?;
     tmp.write_all(data).context("write cache tmp")?;
     tmp.flush().context("flush cache tmp")?;
-    tmp.persist(path)
-        .map(|_| ())
-        .map_err(|err| anyhow::Error::new(err.error).context("rename cache tmp to final"))
+    persist_with_retry(tmp, path).context("rename cache tmp to final")
+}
+
+/// Move a finished temp file over `path`.
+///
+/// On Windows, replacing a file fails with "Access is denied" while another
+/// writer is replacing the same destination, which is what concurrent tokf
+/// runs refreshing the cache do. That window is short, so retry a few times
+/// with a small backoff there. Other platforms try once, as before (#455).
+fn persist_with_retry(mut tmp: tempfile::NamedTempFile, path: &Path) -> std::io::Result<()> {
+    const ATTEMPTS: u64 = if cfg!(windows) { 10 } else { 1 };
+    let mut attempt = 1;
+    loop {
+        match tmp.persist(path) {
+            Ok(_) => return Ok(()),
+            Err(err)
+                if attempt < ATTEMPTS
+                    && err.error.kind() == std::io::ErrorKind::PermissionDenied =>
+            {
+                tmp = err.file;
+                std::thread::sleep(std::time::Duration::from_millis(5 * attempt));
+                attempt += 1;
+            }
+            Err(err) => return Err(err.error),
+        }
+    }
 }
 
 /// Generate shim scripts for all filter command basenames.
@@ -408,9 +431,6 @@ mod tests {
         assert!(result.is_ok());
     }
 
-    // Used only by the Unix-gated parallel-writers test below; without the same
-    // guard these are dead code on Windows and `-D warnings` fails the build.
-    #[cfg(unix)]
     fn write_payloads_in_parallel(path: &Path, payloads: &[Vec<u8>]) {
         std::thread::scope(|scope| {
             let handles = payloads
@@ -427,7 +447,6 @@ mod tests {
         });
     }
 
-    #[cfg(unix)]
     fn leftover_paths(dir: &Path, final_path: &Path) -> Vec<PathBuf> {
         fs::read_dir(dir)
             .unwrap()
@@ -436,14 +455,6 @@ mod tests {
             .collect()
     }
 
-    // Unix-only: the write is tmp-file-then-rename, and on Windows `fs::rename`
-    // fails with "Access is denied" when another handle has the destination
-    // open, which is exactly what concurrent writers produce. That is a real
-    // (if minor) Windows defect rather than a test artefact — `discover_with_cache`
-    // catches the error and warns on stderr, so the cache is skipped rather than
-    // the command failing. Tracked separately; gating the test keeps the Windows
-    // job honest about what it does and does not cover. See #455.
-    #[cfg(unix)]
     #[test]
     fn manifest_write_allows_parallel_writers() {
         let tmp = TempDir::new().unwrap();
